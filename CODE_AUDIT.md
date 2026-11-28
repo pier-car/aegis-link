@@ -281,3 +281,84 @@ All streams use empty-topic PUB/SUB. A mis-configured endpoint delivers a valid-
 ---
 
 *Phase 2 is on hold until you say so.*
+
+---
+
+## Phase 2A — `simulation_engine/main.jl` and `tracking_system/main.cpp`
+
+Scope: SDE solver setup, step size, wall-clock pacing, ground termination, ZMQ PUB sockets (Julia and C++), and the 9-D constant-acceleration EKF (F, Q, Joseph-form update, `GATE_CHI2_99` gating, `seed()`, missing status flags). Source files were not modified.
+
+### 2A.0 How it was verified
+
+| Item | Method | Result |
+|---|---|---|
+| F(dt), Q(dt) | Independent reference in numpy: exact `Φ(s)=I+As+A²s²/2` (A is nilpotent), Q by Simpson integration of `∫Φ B q Bᵀ Φᵀ ds`. Compared with the closed forms in `make_F` / `make_Q`. | Agree to ~1e-13 for dt = 0.01, 0.05, 0.2 ✔ |
+| EKF code | Lines 51–169 of `main.cpp` extracted unmodified into a scratch harness, compiled with g++ 13, `-std=c++20 -Wall -Wextra -Wconversion`, Eigen 3.4 (apt). | Compiles clean (no warnings from the core). |
+| Gate behaviour | Harness, 100 Hz, same noise levels as the tracker (`R_POS_STD`, `R_VEL_STD`). | See results in 2A.4. |
+| `chi²_{6,0.99}` | Standard table value. | 16.812; code uses 16.81 (difference negligible) ✔ |
+| Julia SDE | **Not run.** Julia is not installed in this container, and the test was not set up. | Assessed by reading only; see 2A.2 |
+
+Scratch harnesses (not committed): `…/scratchpad/ekf_test.cpp`, `…/scratchpad/gate_test.cpp`, `…/scratchpad/fq_check.py`, all under `/tmp/claude-0/-home-user-aegis-link/069a126a-1da4-5845-820a-82357c931329/scratchpad/`.
+
+### 2A.1 Findings (ranked)
+
+Severity: **High** = wrong state or silent failure in the nominal pipeline; **Medium** = wrong telemetry or a tuning/logic issue with real impact; **Low** = hygiene; **Info** = verified, no action needed.
+
+| ID | Sev | Where | Finding |
+|---|---|---|---|
+| **A1** | **High** | `tracking_system/main.cpp:141,280–284` and `:133–136` | **The gate has no recovery path.** A measurement with d² > 16.81 is discarded every time, and the prediction is left to drift. After a real manoeuvre the innovations stay outside the gate, so the filter diverges and only recovers by chance. Measured: a 2 s, 30 m/s² lateral kick gave 1,538 of ~1,800 post-kick rejections and a position error of about −811 m at t = 25 s (see 2A.4). |
+| **A2** | **High** | `tracking_system/main.cpp:272–277` with `simulation_engine/main.jl:199` | **`dt` comes from wall-clock stamps, not simulated time.** The simulator advances the SDE by exactly 0.01 s per packet (`main.jl:180`), but the stamp is `time()`. When pacing falls behind, there is no sleep and packets arrive in a burst, so the tracker's `dt` drops well below 0.01 s. `predict()` with a tiny dt gives `F≈I`, `Q≈0`, so the EKF stops modelling motion while the truth keeps moving, and the innovations grow. The clamp at line 277 only catches `dt ≤ 0` or `dt > 1 s`, so small dt values pass. *Inferred from the code; the burst case was not reproduced.* |
+| **A3** | **Medium** | `tracking_system/main.cpp:191,199` (`publish_estimate` uses `now_tai_ns()`) | **Estimates are stamped with publish time, not the epoch of the measurement.** The header says the stamp identifies the estimate. The orchestrator matches estimates to truth within 50 ms (`ai_orchestrator/main.py:121`). Under receive backlog (see A6) the stamp drifts away from the truth stamp, and matches fail even with perfect clocks. Fix: publish `in.timestamp_ns` (the epoch of the measurement the estimate is valid at). |
+| **A4** | **Medium** | `tracking_system/main.cpp:282–284` | **Status flags are incomplete and overloaded.** Only `MANEUVER` (set on *any* gate rejection, see A1) and `NONE` are ever published. There is no LOCKED or LOST_TRK (also Phase 1 F3), no "seeded, not converged" state (the first packet publishes `NONE` with P at its seed values), no flag for a dt-clamp event, and no flag for numerical failure. Silence on the input is not signalled either. |
+| **A5** | **Medium** | `simulation_engine/main.jl:161–162` | **Solver tolerances are not set.** `init(prob, SOSRI(); dt=1e-3, adaptive=true, …)` leaves `abstol`/`reltol` at the package defaults. Those are not verified here (Julia not installed). Per StochasticDiffEq docs as I recall them, the SDE defaults are loose (≈1e-2), which is far too coarse for metre-scale trajectories. `dtmax` is also unset, so `dt_publish` is the only cap. Set `abstol`/`reltol` explicitly and check the integration error against a reference run. |
+| **A6** | **Medium** | `tracking_system/main.cpp:215–222` | **The receive queue keeps the oldest data, not the freshest.** `rcvhwm=16` with `conflate=0`, and the comment says "keep order, but small HWM ⇒ fresh". Under load, ZeroMQ drops the *new* messages once the HWM is reached, so the tracker processes a stale backlog, and the estimates that come out (A3) are late. Use `conflate=1` (single-part messages, so it applies) to keep the newest packet. |
+| **A7** | **Medium** | `tracking_system/main.cpp:55` (`Q_JERK_PSD = 4.0`) vs `simulation_engine/main.jl:152–155` (`θ=0.5, σ_w=2.5`) | **Process-noise tuning is not derived from the truth model.** The truth wind is an OU process with diffusion σ_w² = 6.25 (m/s²)²/s. Its short-horizon acceleration diffusion is about 6.25, but the filter uses 4.0, roughly 36% low. This is a tuning choice rather than a bug, but it should be checked with an NEES/consistency test before the filter is trusted. |
+| **A8** | **Low** | `simulation_engine/main.jl:140` | Comment says "Drop oldest if subscriber is slow". ZeroMQ PUB drops *new* messages for a subscriber that has reached its HWM. The comment is wrong, and the behaviour should be documented accordingly. |
+| **A9** | **Low** | `simulation_engine/main.jl:194,199,192` | Timestamps are computed as `UInt64(round(time()*1e9))`. A `Float64` cannot hold 1.7e18 exactly (ulp ≈ 256 ns), so the stamp has ~256 ns quantisation. Use `clock_gettime` (or `Libc`'s `CLOCK_TAI`) for exact nanoseconds. |
+| **A10** | **Low** | `simulation_engine/main.jl:194–195` | The ground-impact packet is sent with `z` **already below zero** (up to one step of overshoot, ≈ 250 m/s × 0.01 s ≈ 2.5 m at the impact speed) and the loop then exits without a sentinel. Downstream stages get no end-of-track signal. Clamp or interpolate the impact state to z = 0, and send an explicit end flag. |
+| **A11** | **Low** | `simulation_engine/main.jl:220–221` | `finally` closes the socket and context immediately after the last send. Under ZeroMQ's linger rules this should flush, but this was not verified. Set `LINGER` explicitly and sleep briefly before closing, or accept the loss. |
+| **A12** | **Low** | `tracking_system/main.cpp:148–149` | `set_initialised()` is never called (dead code). `initialised_` is set only in `seed()`. Remove it or use it. |
+| **A13** | **Low** | `tracking_system/main.cpp:128–131` | `S.llt()` is never checked (`info() == Success`). If S ever loses positive-definiteness, `solve()` returns garbage silently, and NaNs can enter `x_`/`P_`. Check `info()` and set a flag (see A4). |
+| **A14** | **Low** | `tracking_system/main.cpp:282–284`, `:300–305` | `pub.send(..., dontwait)` return value is discarded with `(void)`. Drops on a full HWM are invisible. Count and report them. |
+| **A15** | **Info** | `tracking_system/main.cpp:104` | Constructor sets `P_ = 1e3·I`, but `seed()` replaces it before any use. Harmless. |
+| **A16** | **Info** | `tracking_system/main.cpp:58` | `GATE_CHI2_99 = 16.81` vs exact 16.812. Negligible. |
+
+### 2A.2 Julia simulator — per item
+
+- **SDE solver setup** (`main.jl:161–162`). `SOSRI` is an SRI-family method for additive-noise SDEs, and the diffusion here is additive (`diffusion!` depends only on `p.sigma_w`, `main.jl:116–125`), so the method choice fits. Tolerances are unset (A5). The integrator is not checked against a reference run here.
+- **Step size** (`main.jl:161`, `:180`). Initial `dt=1e-3`, adaptive, with no `dtmax`. `step!(integ, dt_publish, true)` lands exactly on each 10 ms publish boundary, so the publish cadence is exact in simulated time. The solver's internal steps can still be larger than the publish interval (A5).
+- **Dynamics** (`main.jl:101–113`). Drift is right: `dr/dt=v`, `dv/dt=a_cmd+W−g ẑ`, `dW/dt=−θW`. Diffusion acts only on W. The OU parameters give τ = 1/θ = 2 s and stationary σ_W = σ_w/√(2θ) = 2.5 m/s².
+- **Wall-clock pacing** (`main.jl:176,210–215`). Sleep-based pacing against `t_wall0 + integ.t` is reasonable. There is no cap on catch-up, so a stall causes a burst at full speed (this is the mechanism in A2). Timestamps are wall-clock, not simulated (A2).
+- **Ground termination** (`main.jl:188–196`). The test `u[3] <= 0` is correct, but the impact state is published with z < 0 and there is no end-of-track signal (A10).
+- **ZMQ PUB** (`main.jl:137–142`, `:194`, `:203`). Bind, HWM=16, `send` without retry. Non-blocking-by-design is right for a real-time source. The comment about dropping the oldest is wrong (A8). Slow-joiner risk: anything connecting after t = 0 misses the first packets. The demo starts the sim first (`run_demo.sh`), so this is a known gap, not a bug.
+- **Reproducibility.** `Random.seed!` (`main.jl:135`) makes the run deterministic if StochasticDiffEq uses the global RNG; not verified.
+
+### 2A.3 C++ tracker — per item
+
+- **F(dt)** (`main.cpp:71–79`) and **Q(dt)** (`main.cpp:82–97`). Both correct, verified to ~1e-13 against an independent reference (2A.0).
+- **predict()** (`main.cpp:112–120`). `P = F P Fᵀ + Q` followed by symmetrisation. Correct.
+- **update()** (`main.cpp:123–144`). `y = z − Hx`, `S = HPHᵀ + R`, `K = P Hᵀ S⁻¹` (computed as `S⁻¹(HP)` transposed, correct because S is symmetric), `d² = yᵀS⁻¹y`. The Joseph form `(I−KH)P(I−KH)ᵀ + KRKᵀ` (line 141) is correct and symmetrised. Gate and llt issues are A1 and A13.
+- **Gate** (`main.cpp:58`, `:133–136`). The threshold is correct for 6 DOF at 99%. The behaviour on rejection is wrong (A1). The gate is applied to every measurement without any consecutive-rejection logic.
+- **seed()** (`main.cpp:152–161`). Position and velocity variances match the measurement noise, and acceleration is 0 with variance 25 (m/s²)². The seed is valid. Seeding with `a=0` under gravity causes a transient; with a ballistic truth the acceleration estimate reached −9.39 m/s² after 40 s (truth −9.81 m/s²), so the gravity bias is absorbed but slowly.
+- **dt handling** (`main.cpp:272–277`). The clamp catches `dt ≤ 0` or `dt > 1` but not tiny dt values (A2).
+- **Receive / publish** (`main.cpp:215–222`, `:186–201`, `:248–256`). Size and schema checks are present (`:248`, `:255–256`). HWM policy is wrong for real-time use (A6). Publish stamp is publish time (A3).
+- **Noise injection** (`main.cpp:229–232`, `:260–263`). Measurements are truth plus Gaussian noise matching R. This is correct for a simulated sensor, but the tracker consumes truth rather than the IR sensor stream (Phase 1 note).
+
+### 2A.4 Measured gate and filter behaviour (harness, 100 Hz, Phase 1 noise levels)
+
+| Scenario | Steps | Gate rejects | Result |
+|---|---|---|---|
+| Zero-acceleration truth (nominal) | 4000 | 46 (1.15%) | Consistent with the 1% false-rejection rate of a 99% gate. Each rejection publishes `MANEUVER`, so the flag fires about 1% of the time with no manoeuvre. |
+| Ballistic truth (−g), seed a = 0 | 4000 | 33 (0.8%) | Position error ≈ 0.01 m at the end. Acceleration estimate −9.39 m/s² after 40 s (truth −9.81). |
+| Ballistic truth, **30 m/s² lateral kick for 2 s at t = 10 s** | 3000 | **1753** (≈1538 of ~1800 steps after the kick) | Innovation d² reached 370 at t = 15 s. Position error ≈ −237 m (t = 15 s), −527 m (t = 20 s), −811 m (t = 25 s). Recovered to 0.01 m only near t = 30 s. |
+
+Interpretation: A1 is real and large. A 3-g lateral kick is well within what a launched drone can do, and the filter needs about 18 s to recover while publishing `MANEUVER` on most packets.
+
+### 2A.5 Open items (Phase 2A)
+
+1. Run the Julia simulator under a reference integrator to quantify A5 (solver error with defaults vs tight tolerances). Julia is not installed here.
+2. Measure A2 directly: run the tracker with artificially throttled sleep in the simulator and log `dt` values from the tracker.
+3. Decide on the gate policy (A1): options are a consecutive-rejection counter that triggers re-seed or inflates P, an adaptive-Q bump on rejection, or an IMM with a manoeuvre model. The current behaviour is not usable for manoeuvring targets.
+4. Confirm A3 and A6 with a backlog test: throttle the tracker and compare estimate stamps with truth stamps.
+
+*Phase 2A complete. Phase 2B (remaining modules) is on hold until you say so.*
