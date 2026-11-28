@@ -523,3 +523,21 @@ Behaviour the spec must reproduce: the gate-rejection pattern and recovery shown
 The interceptor state machine, guidance law, and engagement outcome logic are not included in this specification.
 
 *Phase 3 complete, with the limits stated above.*
+
+### 3.5 Addendum — notebook window and edge-case findings
+
+Added after checking `analysis.ipynb` and the orchestrator's alert test.
+
+| # | Sev | Location | Finding | Fix |
+|---|---|---|---|---|
+| E1 | Medium | `analysis.ipynb` cell 2 (`ss = df[df.t_s >= WARMUP_S]`), `WARMUP_S = 10.0` | The selection uses `>=`, but the post-warmup labels in cells 4 and 8 say `t > 10 s`. The boundary sample is included in the statistics and excluded from the label. | Use `>` everywhere, or change the label. |
+| E2 | Medium | `analysis.ipynb` cell 2 (`len(df) / df.t_s.iloc[-1]`) and cell 4 (`ss.maneuver.sum() / len(ss)`) | If the run is shorter than `WARMUP_S`, `ss` is empty, so the ratio divides by zero. Cell 8's RMSE over the same slice is undefined. The notebook does not check for this. | Guard for `len(ss) == 0` and for a single-row `df` before dividing. |
+| E3 | Medium | `ai_orchestrator/main.py` alert test, `is_alert = d2 > CHI2_99_DOF6` | When the estimate has NaN or Inf values, `d2` is NaN, and `NaN > 16.81` is False. A non-finite estimate is therefore never flagged as an alert and is silently counted as "no alert". | Test `not np.isfinite(d2) or d2 > CHI2_99_DOF6` and count non-finite inputs separately. |
+| E4 | Medium | `tracking_system/main.cpp` `publish_estimate` (`:186–201`) | There is no finiteness check before publishing. A NaN produced by the EKF goes out on 5556, and consumers see it as a valid estimate. | Check `std::isfinite` on `state` and `cov_diag`. On failure, skip the publish, set a flag, and reset the filter. |
+| E5 | Low | `analysis.ipynb` cell 23 | `axhline(5.0)` and `hist` bins hard-code the lethal radius, which duplicates `lethal_radius_m` in `engagement_engine/config.yaml`. The value currently matches. The chart can drift if the config changes. | Read the value from the config file. |
+| E6 | Low | `ai_orchestrator/main.py` `sigma_p` / `mahalanobis_sq` | `np.maximum(cov, 1e-12)` and `max(..., 0.0)` clamp negative variances silently, so a negative `cov_diag` (a P-matrix error) is hidden rather than reported. | Count and report clamped values. |
+| E7 | Low | `viz_live.py` (`np.sqrt(cov_diag[0:3])` at ~line 405) | The square root of a negative variance returns NaN, and the ellipsoid is not drawn. The viewer gives no indication of why. | Report invalid covariance in the diagnostics panel. |
+
+**Impact on the frontend spec (3.4):** add the following. Treat NaN or Inf in any packet field as invalid. Show it in the diagnostics panel rather than drawing it. Do not count it as a gate pass or fail.
+
+*Phase 3 addendum complete.*
