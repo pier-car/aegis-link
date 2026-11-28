@@ -293,7 +293,7 @@ Scope: SDE solver setup, step size, wall-clock pacing, ground termination, ZMQ P
 | Item | Method | Result |
 |---|---|---|
 | F(dt), Q(dt) | Independent reference in numpy: exact `Φ(s)=I+As+A²s²/2` (A is nilpotent), Q by Simpson integration of `∫Φ B q Bᵀ Φᵀ ds`. Compared with the closed forms in `make_F` / `make_Q`. | Agree to ~1e-13 for dt = 0.01, 0.05, 0.2 ✔ |
-| EKF code | Lines 51–169 of `main.cpp` extracted unmodified into a scratch harness, compiled with g++ (version in `g++ --version`), `-std=c++20 -Wall -Wextra -Wconversion`, Eigen 3.4 (apt). | Compiles clean (no warnings from the core). |
+| EKF code | Lines 51–169 of `main.cpp` extracted unmodified into a scratch harness, compiled with g++ 13.3, `-std=c++20 -Wall -Wextra -Wconversion`, Eigen 3.4 (apt). | Compiles clean (no warnings from the core). |
 | Gate behaviour | Harness, 100 Hz, same noise levels as the tracker (`R_POS_STD`, `R_VEL_STD`). | See results in 2A.4. |
 | `chi²_{6,0.99}` | Standard table value. | 16.812; code uses 16.81 (difference negligible) ✔ |
 | Julia SDE | **Not run.** Julia is not installed in this container, and the test was not set up. | Assessed by reading only; see 2A.2 |
