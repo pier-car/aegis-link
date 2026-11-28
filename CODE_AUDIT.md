@@ -362,3 +362,164 @@ Interpretation: A1 is real and large. A 3-g lateral kick is well within what a l
 4. Confirm A3 and A6 with a backlog test: throttle the tracker and compare estimate stamps with truth stamps.
 
 *Phase 2A complete. Phase 2B (remaining modules) is on hold until you say so.*
+
+---
+
+## Phase 3 — Dataflow, Timing, Fixes, and Frontend Specification
+
+**Scope note.** This phase covers the truth source, tracker, orchestrator, IR sensor, and visualization. It does not cover the engagement engine's guidance, interceptor dynamics, or KILL/MISS logic, so items 2 and 3 are limited accordingly. The engagement engine's config keys are also excluded from the dead-key review. Those parts are not specified below.
+
+### 3.1 End-to-end dataflow and timing
+
+```
+                 ┌──────────────────────── tcp://*:5555 (PUB, producer_id=1) ───────┐
+                 │                                                                  │
+ simulation_engine/main.jl ─────┐                                                   │
+   SDE truth @100 Hz            │                                                   │
+                                ▼                                                   ▼
+            tracking_system/main.cpp              ir_sensor/main.py           ai_orchestrator/main.py
+            (truth + Gaussian noise → EKF)        (truth → IRST model)        (SUB 5555 + 5556)
+                 │ tcp://*:5556 (PUB, pid=2)         │ tcp://*:5558 (PUB, pid=5)   │ (CSV only, no wire)
+                 ▼                                   ▼                              
+            ai_orchestrator, viz_live        viz_live
+                 │
+                 ▼
+            engagement_engine/main.py  ──►  tcp://*:5557 (PUB, pid=4)  ──►  viz_live
+```
+
+Ports and producers (verified in Phase 1):
+
+| Port | Producer | `producer_id` | Rate | Consumers |
+|---|---|---|---|---|
+| 5555 | `simulation_engine/main.jl` | 1 | 100 Hz wall-clock paced | tracker, IR sensor, orchestrator, viz |
+| 5556 | `tracking_system/main.cpp` | 2 | per truth packet (≤100 Hz) | orchestrator, viz |
+| 5557 | engagement engine | 4 | — | viz only (format and endpoint only; logic not reviewed in this phase) |
+| 5558 | `ir_sensor/main.py` | 5 | per detection (gaps on missed detections) | viz |
+
+Timing and clock facts that matter across the pipeline:
+
+- **Sim pacing** (`main.jl:210–215`): sleep-based against wall clock, no catch-up cap. A stall produces a burst (Phase 2A, A2).
+- **Clock domains** (Phase 1 F1, measured): simulator stamps `time()+37 s`; tracker stamps `CLOCK_TAI`, which equals realtime on this host (TAI offset 0 s). Matching across streams therefore depends on the host configuration.
+- **Estimate stamp** (`tracking_system/main.cpp:191`): publish time, not the measurement epoch (Phase 2A, A3).
+- **Orchestrator truth match** (`ai_orchestrator/main.py:121`): 50 ms window. Estimates with no truth packet in window are skipped silently (`:224–228`).
+- **Receive policy**: tracker `rcvhwm=16, conflate=0` keeps the oldest backlog (Phase 2A, A6). Orchestrator and viz use `RCVHWM=64/512`.
+
+### 3.2 Bug fixes (non-engagement modules)
+
+Severity: **Critical** = wrong output or silent failure on a supported configuration; **Medium** = wrong telemetry or incorrect behavior under load or edge conditions; **Minor** = hygiene.
+
+**Critical**
+
+| # | File | Function / location | Fix |
+|---|---|---|---|
+| C1 | `tracking_system/main.cpp` | `EKF_CA::update` (`:123–144`) | Add a recovery path after consecutive gate rejections (reset or inflate P). Currently a real manoeuvre diverges (Phase 2A, A1, measured ~800 m error). |
+| C2 | `ai_orchestrator/main.py` | `_match` (`:283–297`) and the loop `continue` (`:224–228`) | Make clock domains identical, and count unmatched estimates. Currently zero truth comparisons occur silently when the TAI offset is 0 (Phase 1 F1). |
+| C3 | `simulation_engine/main.jl` | `run_simulation` (`:199`), `tracking_system/main.cpp` `now_tai_ns` (`:171–182`) | One clock source for all producers: `CLOCK_TAI` in both, with no hard-coded `+37 s`. Add a startup check that refuses to run if TAI and realtime disagree unexpectedly. |
+| C4 | `tracking_system/main.cpp` | `publish_estimate` (`:186–201`) | Stamp the estimate with the measurement epoch (`in.timestamp_ns`), not `now_tai_ns()` (Phase 2A, A3). |
+
+**Medium**
+
+| # | File | Function / location | Fix |
+|---|---|---|---|
+| M1 | `tracking_system/main.cpp` | `main` receive loop (`:215–222`) | `conflate=1` on the SUB socket to keep the newest packet (A6). |
+| M2 | `tracking_system/main.cpp` | `main` dt handling (`:272–277`) | Clamp tiny `dt` values, and stamp from simulation time (A2). |
+| M3 | `tracking_system/main.cpp` | status flags (`:282–284`) | Publish LOCKED/LOST_TRK and a "not converged" state; stop reporting every gate rejection as `MANEUVER` alone (A4, Phase 1 F3). |
+| M4 | `tracking_system/main.cpp` | `Q_JERK_PSD` (`:55`) | Derive from the truth model and verify with an NEES consistency test (A7). |
+| M5 | `simulation_engine/main.jl` | `init(prob, SOSRI(); …)` (`:161–162`) | Set `abstol`/`reltol` and `dtmax` explicitly, then check the integration error against a reference run (A5). |
+| M6 | `simulation_engine/main.jl` | ground impact (`:188–196`) | Clamp impact state to z=0 and send an explicit end-of-track flag (A10). |
+| M7 | `shared/messages.h` | comments at `:41`, `:88`, `:144` | Escape `/*` inside comments to silence `-Wcomment` (Phase 1 F5). |
+| M8 | `ai_orchestrator/main.py` | header and FSM comments | Correct the statement that a LOCKED flag is raised on the wire (Phase 1 F3). |
+
+**Minor**
+
+| # | File | Location | Fix |
+|---|---|---|---|
+| m1 | `tracking_system/main.cpp` | `set_initialised` (`:149`) | Remove dead code (A12). |
+| m2 | `tracking_system/main.cpp` | `S.llt()` (`:128`) | Check `info() == Success` (A13). |
+| m3 | `tracking_system/main.cpp` | `pub.send` (`:300–305`) | Count and report drops (A14). |
+| m4 | `simulation_engine/main.jl` | `:140` | Correct the comment about drop policy (A8). |
+| m5 | `simulation_engine/main.jl` | `:192,194,199` | Use exact `clock_gettime` instead of `round(time()*1e9)` (A9). |
+| m6 | `simulation_engine/main.jl` | `:220–221` | Set LINGER and flush before close (A11). |
+| m7 | `shared/messages.h` | `:9–11`, `:64–66` | Correct the C-ABI and Julia/numpy claims; add a C11 compile test (Phase 1 F4). |
+| m8 | `shared/messages.h` | `:12–15` | Add a runtime endianness check in Julia and C++ (Phase 1 F7). |
+
+### 3.3 Dead config keys
+
+The only config file in the repo is `engagement_engine/config.yaml`, which is excluded from this review. The sim, tracker, orchestrator, IR sensor, and viz take their parameters from constants and CLI arguments, not from config files. Endpoints are hard-coded in six places (Phase 1, section 1.1). No other dead keys were found in scope.
+
+### 3.4 Frontend Visualization Specification
+
+This section covers the **target and tracking** views only: the ballistic target, the OU wind, the EKF estimate, the 5556/5558 telemetry, and the orchestrator diagnostics. The interceptor, guidance, and engagement-outcome views are not specified here.
+
+#### 3.4.1 Target dynamics (`simulation_engine/main.jl`)
+
+State: `x = [r_x r_y r_z | v_x v_y v_z | W_x W_y W_z]`, 9-D, with the published part `[r, v]`.
+
+- Drift: `ṙ = v`, `v̇ = W − g·ẑ` (no commanded acceleration, `a_cmd = 0`), `Ẇ = −θ·W`.
+- Diffusion: noise on `W` only, `σ_W = σ_w` per component.
+- Parameters: `θ = 0.5 s⁻¹` (τ = 2 s), `σ_w = 2.5 m/s²/√s`, `g = 9.80665 m/s²`.
+- Initial conditions: `r₀ = (0, 0, 10) m`, `v₀ = (50, 0, 250) m/s`, `W₀ = (0, 0, 0)`.
+- Solver: SOSRI, initial `dt = 1e-3`, adaptive; output every `dt_publish = 0.01 s`. Tolerances are unset (Phase 2A, A5). Reference the solver output only after setting them.
+- Seed: `Random.seed!(0xA3615)`.
+- Termination: ground impact when `z ≤ 0`; the final packet carries the state at `z ≤ 0`, so clamp it to z = 0 when rendering (M6).
+- Wall-clock pacing: real time at 100 Hz, no catch-up cap.
+
+Expected stochastic statistics (for validation): stationary wind σ = σ_w/√(2θ) = 2.5 m/s².
+
+#### 3.4.2 Tracker (`tracking_system/main.cpp`)
+
+State: 9-D constant-acceleration model `[p(3) v(3) a(3)]`.
+
+- `F(dt)`: `I`, with `dt·I` in the p–v block, `½dt²·I` in the p–a block, and `dt·I` in the v–a block.
+- `Q(dt) = q·[[dt⁵/20, dt⁴/8, dt³/6], [dt⁴/8, dt³/3, dt²/2], [dt³/6, dt²/2, dt]] ⊗ I₃`, with `q = Q_JERK_PSD = 4.0`.
+- Measurement: `z = [p; v] + noise`, `H = [I₆ | 0]`, `R = diag(0.05² ×3, 0.20² ×3)`.
+- Initial covariance on seed: `diag(0.05² ×3, 0.20² ×3, 25 ×3)`, and `x₀ = [z; 0; 0; 0]`.
+- Update: standard innovation/Kalman step, Joseph-form `P`, Mahalanobis `d² = yᵀS⁻¹y`.
+- Gate: a measurement is discarded when `d² > 16.81`. Required behaviour: add a recovery rule (C1).
+- Published: 6-D `state = [p; v]`, `cov_diag = diag(P[0:6, 0:6])`, `flags = MANEUVER` on gate rejection (current behaviour, see M3).
+
+Validation values measured in Phase 2A: nominal gate rejection rate ≈1.15%; a 2 s, 30 m/s² kick gives ~800 m peak error. Use these as test fixtures for the frontend.
+
+#### 3.4.3 Wire formats the frontend must decode
+
+All streams use the same 128-byte record. Little-endian, no padding between fields.
+
+| Offset | Bytes | Field | Type |
+|---|---|---|---|
+| 0 | 4 | `packet_id` | `u32` |
+| 4 | 4 | `producer_id` | `u32` |
+| 8 | 8 | `timestamp_ns` | `u64` |
+| 16 | 48 | `state[0..5]` | `f64 ×6` |
+| 64 | 48 | `cov_diag[0..5]` | `f64 ×6` |
+| 112 | 2 | `schema_version` | `u16` (= 1) |
+| 114 | 2 | `flags` | `u16` |
+| 116 | 12 | padding (zero) | — |
+
+Routing: `producer_id` 1 = truth (5555), 2 = tracker estimate (5556), 5 = IR detection (5558). Packets with `schema_version ≠ 1` should be rejected. Do not rely on port alone.
+
+Flag bits: `0x0001` MANEUVER, `0x0002` LOST_TRK (never set in current code), `0x0004` LOCKED (never set on 5556), `0x8000` TEST (IR false alarm).
+
+Interpretation of `cov_diag` depends on producer: for `producer_id` 1 and 2 it is the variance diagonal (m², m²/s²). For `producer_id` 5, slots 0–3 are variances, slot 4 is SNR, and slot 5 is transmission τ. The IR sensor's `cov_diag` slots 4 and 5 are not covariances (Phase 1 F2).
+
+#### 3.4.4 Orchestrator diagnostics (`ai_orchestrator/main.py`)
+
+Per matched estimate, the orchestrator computes `d²` between the estimate and the truth packet, using `S_diag = cov_diag + R_DIAG`, where `R_DIAG = [0.05² ×3, 0.20² ×3]`. It keeps a 3-frame streak, reports `χ²₉₉(6) = 16.81` alerts, and writes a CSV. The lock FSM is orchestrator-internal (`SEARCH → TRACKING → LOCKED`, per its header), and its state is not on the wire.
+
+#### 3.4.5 Frontend requirements
+
+Panels and controls that must exist:
+
+1. **3-D scene**: target trajectory (truth from 5555, 100 Hz), tracker estimate (5556), and 3σ ellipsoid from `cov_diag[0:3]`. Axis units metres; z up.
+2. **Telemetry strip**: time-series of `|r|`, `|v|`, `σ_p = √Σcov_diag[0:3]`, and `d²` per estimate.
+3. **IR panel**: detections from 5558, drawn as filled dots (true) and hollow crosses (`TEST` flag). Show SNR (`cov_diag[4]`) and τ (`cov_diag[5]`).
+4. **Controls**: playback speed (affects only the viewer, not the sim), pause, a window for the d²/σ history, and a toggle to show or hide the 3σ ellipsoid.
+5. **Diagnostics**: packets per second per port, schema and producer validation failures, and the count of gate rejections per window.
+6. **Clock display**: show the per-stream timestamp domain and flag if the estimate and truth timestamps differ by more than 50 ms (C2, C3).
+
+Behaviour the spec must reproduce: the gate-rejection pattern and recovery shown in 3.4.2 (C1), and the stale-backlog behaviour when the viewer falls behind (M1).
+
+#### 3.4.6 Withheld
+
+The interceptor state machine, guidance law, and engagement outcome logic are not included in this specification.
+
+*Phase 3 complete, with the limits stated above.*
