@@ -1,40 +1,19 @@
 ################################################################################
 #  AEGIS-LINK :: simulation_engine/main.jl
 # ------------------------------------------------------------------------------
-#  High-fidelity physical engine for a single airborne target (drone) immersed
+#  Illustrative model of a single ballistic point mass immersed
 #  in a turbulent atmosphere. The dynamics are formulated as a system of
 #  Stochastic Differential Equations (SDEs):
 #
 #      dr  = v dt
-#      dv  = a_cmd(t) dt + W dt                (W = wind-induced acceleration)
+#      dv  = (a_cmd(t) - g e_z + W) dt                (W = wind-induced acceleration)
 #      dW  = -theta * W dt + sigma_w dB(t)     (Ornstein-Uhlenbeck, "colored noise")
 #
-#  The Wiener increment dB drives a *colored* (band-limited) acceleration W with
-#  correlation time tau = 1/theta — physically realistic for atmospheric gusts,
-#  unlike pure white noise which would be unphysical (infinite power).
-#
+#  W is a synthetic correlated acceleration, not a meteorological forecast.
 #  State vector layout (9D internally, 6D published):
 #      x = [ r_x r_y r_z | v_x v_y v_z | W_x W_y W_z ]
 #
-#  Performance:
-#      * `StaticArrays.SVector` => stack-allocated, branch-free, SIMD-friendly.
-#      * In-place SDE problem with `Tsit5`-style adaptive solver from
-#        DifferentialEquations.jl (`SOSRI` for additive-noise SDEs).
-#      * Binary publication via ZeroMQ PUB socket — packet bytes mirror
-#        `shared/messages.h::TrackPacket` exactly (128 bytes, no serialisation).
-#
-#  Run:   julia --project=. simulation_engine/main.jl
-################################################################################
-
-using Pkg
-# Ensure deps are present (cheap if already instantiated). `Random` is a
-# standard library, so we skip it here.
-for pkg in ("ZMQ", "StaticArrays", "DifferentialEquations")
-    if Base.find_package(pkg) === nothing
-        Pkg.add(pkg)
-    end
-end
-
+#  Integration uses SOSRI. Output uses the 128-byte layout in shared/messages.h.
 using ZMQ
 using StaticArrays
 using DifferentialEquations
@@ -127,18 +106,22 @@ end
 # ---------------------------------------------------------------------------
 #  Main simulation loop
 # ---------------------------------------------------------------------------
-function run_simulation(; bind_addr::String = "tcp://*:5555",
+function run_simulation(; bind_addr::String = "tcp://127.0.0.1:5555",
                           dt_publish::Float64  = 0.01,   # 100 Hz telemetry
                           duration_s::Float64  = 600.0,
                           rng_seed::Integer    = 0xA3615)
 
-    Random.seed!(rng_seed)
+    isfinite(dt_publish) && dt_publish >= 1e-9 || error("invalid sample interval")
+    isfinite(duration_s) && duration_s >= dt_publish || error("invalid duration")
+    rng_seed in 1:typemax(UInt32) || error("seed must be a nonzero UInt32")
+    sample_times = dt_publish:dt_publish:duration_s
+    length(sample_times) <= typemax(UInt32) || error("packet counter overflow")
 
     # --- ZeroMQ publisher (binary frames) ---------------------------------
     ctx  = Context()
     sock = Socket(ctx, PUB)
-    # Drop oldest if subscriber is slow — we are real-time, never block.
-    ZMQ.set_sndhwm(sock, 16)
+    # PUB can drop messages for slow subscribers.
+    sock.sndhwm = 16
     ZMQ.bind(sock, bind_addr)
     @info "AEGIS-LINK simulator publishing on $bind_addr"
 
@@ -156,14 +139,14 @@ function run_simulation(; bind_addr::String = "tcp://*:5555",
         SVector(0.0, 0.0, 0.0)        # nominal: ballistic, no thrust
     )
 
-    tspan   = (0.0, duration_s)
+    # One step of solver headroom avoids a round-off sized final step.
+    tspan   = (0.0, duration_s + dt_publish)
     prob    = SDEProblem(drift!, diffusion!, u0, tspan, params)
-    integ   = init(prob, SOSRI(); dt = 1e-3, adaptive = true,
+    integ   = init(prob, SOSRI(); seed=UInt64(rng_seed), dt = 1e-3, adaptive = true,
                    save_everystep = false, save_start = false)
 
     buf       = Vector{UInt8}(undef, PACKET_NBYTES)
     pkt_id    = UInt32(0)
-    t_next    = dt_publish
 
     # Process-wide measurement-noise model (variance broadcast on the wire so
     # downstream consumers know the *truth-side* uncertainty of this packet).
@@ -173,34 +156,27 @@ function run_simulation(; bind_addr::String = "tcp://*:5555",
     # of real time (soft real-time, 100 Hz default). Without this the loop
     # would run at maximum CPU speed and finish 10 minutes of simulated flight
     # in < 1 second of wall time, before any subscriber can connect.
-    t_wall0 = time()
+    # One epoch per synthetic run. Keep OS scheduling jitter out of sample time.
+    epoch_ns = round(UInt64, time() * 1e9)
+    t_wall0 = UInt64(0)
 
     try
-        while integ.t < duration_s
-            step!(integ, dt_publish, true)            # advance exactly dt_publish
+        for target in sample_times
+            step!(integ, target - integ.t, true)
+            isapprox(integ.t, target; rtol=0, atol=1e-10) || error("solver stopped early")
+            all(isfinite, integ.u) || error("invalid simulated sample")
             u = integ.u
             state6 = SVector(u[1], u[2], u[3], u[4], u[5], u[6])
 
-            # Ground-impact termination: the dynamics are pure ballistic with
-            # a_z = -g, so without this the drone keeps "falling" through the
-            # floor (z << 0) and the visualisation autoscales to the resulting
-            # 17 km plunge, hiding the actual airborne phase.
-            if u[3] <= 0.0
-                @info "Ground impact at t=$(round(integ.t, digits=2))s, " *
-                      "horiz=($(round(u[1],digits=1)), $(round(u[2],digits=1))) m"
-                pkt_id += UInt32(1)
-                ts_ns = UInt64(round(time() * 1e9)) + UInt64(37) * UInt64(1_000_000_000)
-                pack_track_packet!(buf, pkt_id, ts_ns, state6, cov_truth)
-                ZMQ.send(sock, buf)
-                break
-            end
-
-            # CLOCK_TAI ≈ CLOCK_REALTIME + 37 s (leap seconds offset, see README).
-            ts_ns = UInt64(round(time() * 1e9)) + UInt64(37) * UInt64(1_000_000_000)
-
+            ts_ns = epoch_ns + round(UInt64, target * 1e9)
             pkt_id += UInt32(1)
             pack_track_packet!(buf, pkt_id, ts_ns, state6, cov_truth)
             ZMQ.send(sock, buf)
+
+            if u[3] <= 0.0
+                @info "Ground impact at t=$(round(integ.t, digits=2))s"
+                break
+            end
 
             if pkt_id % 200 == 0
                 @printf("[sim] t=%7.2fs  pos=(%8.2f %8.2f %8.2f)  |W|=%.3f\n",
@@ -208,21 +184,21 @@ function run_simulation(; bind_addr::String = "tcp://*:5555",
             end
 
             # Soft real-time pacing.
-            t_target = t_wall0 + integ.t
-            t_lag    = t_target - time()
+            pkt_id == 1 && (t_wall0 = time_ns())
+            t_lag = integ.t - Float64(time_ns() - t_wall0) * 1e-9
             if t_lag > 0
                 sleep(t_lag)
             end
         end
-    catch e
-        @warn "Simulation interrupted" exception=(e, catch_backtrace())
     finally
         close(sock); close(ctx)
         @info "Simulator stopped after $(pkt_id) packets."
     end
+    return (packets=pkt_id, state=copy(integ.u))
 end
 
 # Entry point
 if abspath(PROGRAM_FILE) == @__FILE__
-    run_simulation()
+    seed = parse(UInt32, get(ENV, "AEGIS_SIM_SEED", string(0xA3615)))
+    run_simulation(rng_seed=seed)
 end

@@ -28,9 +28,9 @@ compile_commands.json
 *.exe
 
 # --- Julia -------------------------------------------------------------------
-# Keep Project.toml, ignore Manifest.toml so different Julia versions resolve
-# their own dependency graph (recommended for application repos).
+# Track the reference Julia environment for the simulator.
 **/Manifest.toml
+!simulation_engine/Manifest.toml
 *.jl.cov
 *.jl.*.cov
 *.jl.mem
@@ -66,4 +66,13 @@ replay.mp4
 ir_sensor.csv
 !docs/img/*.png
 !docs/img/*.gif
+
+
+# Generated reports and atomic publication files
+engagement.csv
+mc_results.csv
+mc_status.json
+run_status.json
+*.csv.tmp
+.ipynb_checkpoints/
 

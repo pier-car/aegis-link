@@ -1,7 +1,7 @@
 # =============================================================================
 #  AEGIS-LINK :: tracking_system/CMakeLists.txt
 # -----------------------------------------------------------------------------
-#  Build the EKF tracking core. Optimised for x86_64 / aarch64 (WSL2 Ubuntu).
+#  Build the Kalman tracking core. Optimised for x86_64 / aarch64 (WSL2 Ubuntu).
 #
 #  Usage:
 #     cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -11,7 +11,7 @@ cmake_minimum_required(VERSION 3.20)
 project(aegis_tracker
         VERSION   1.0.0
         LANGUAGES CXX
-        DESCRIPTION "AEGIS-LINK Extended Kalman Filter tracking core")
+        DESCRIPTION "AEGIS-LINK Linear Kalman filter tracking core")
 
 # ---------- Standard / build-type defaults ----------------------------------
 set(CMAKE_CXX_STANDARD          20)
@@ -100,3 +100,7 @@ message(STATUS "  C++ standard    : ${CMAKE_CXX_STANDARD}")
 message(STATUS "  Eigen include   : ${EIGEN3_INCLUDE_DIR}")
 message(STATUS "  libzmq version  : ${ZMQ_VERSION}")
 message(STATUS "----------------------------------------------------------")
+
+# Test fixture uses the same event loop in a private, in-memory ZMQ context.
+add_executable(stream_test EXCLUDE_FROM_ALL ../tests/stream.cpp)
+target_link_libraries(stream_test PRIVATE Eigen3::Eigen PkgConfig::ZMQ cppzmq Threads::Threads)

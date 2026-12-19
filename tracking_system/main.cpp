@@ -1,7 +1,7 @@
 // =============================================================================
 //  AEGIS-LINK :: tracking_system/main.cpp
 // -----------------------------------------------------------------------------
-//  Real-time Extended Kalman Filter (EKF) with a Constant-Acceleration (CA)
+//  Linear Kalman filter with a Constant-Acceleration (CA)
 //  motion model in 3D. Internal state is 9-dimensional:
 //
 //        x = [ p_x p_y p_z   v_x v_y v_z   a_x a_y a_z ]^T
@@ -28,14 +28,15 @@
 //
 //  Observation: the simulator publishes p AND v (6D). We treat them as a
 //  noisy measurement (sensor model H = [I_6 | 0_{6x3}]). The filter then
-//  publishes its own TrackPacket on tcp://*:5556 with the estimated 6D state
+//  publishes its own TrackPacket on tcp://127.0.0.1:5556 with the estimated 6D state
 //  and the diagonal of the 6x6 marginal covariance P[0:6,0:6].
 //
 //  Build:    see CMakeLists.txt   (requires Eigen3, cppzmq, libzmq)
 // =============================================================================
 
 #include <atomic>
-#include <chrono>
+#include <charconv>
+#include <cstdlib>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
@@ -168,27 +169,14 @@ private:
     bool  initialised_ = false;
 };
 
-/// CLOCK_TAI in nanoseconds since the Unix epoch (best effort on Linux).
-uint64_t now_tai_ns()
-{
-    timespec ts{};
-#ifdef CLOCK_TAI
-    if (::clock_gettime(CLOCK_TAI, &ts) == 0) {
-        return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ull + ts.tv_nsec;
-    }
-#endif
-    ::clock_gettime(CLOCK_REALTIME, &ts);
-    return static_cast<uint64_t>(ts.tv_sec) * 1'000'000'000ull + ts.tv_nsec
-           + 37ull * 1'000'000'000ull;   // leap-second offset fallback
-}
-
+// The timestamp identifies the simulated sample, independent of delivery time.
 void publish_estimate(zmq::socket_t& pub, const EKF_CA& ekf,
-                      uint32_t pkt_id, uint16_t flags)
+                      uint32_t pkt_id, uint16_t flags, uint64_t sample_ns)
 {
     TrackPacket out{};
     out.packet_id      = pkt_id;
     out.producer_id    = AEGIS_PRODUCER_TRACKER;
-    out.timestamp_ns   = now_tai_ns();
+    out.timestamp_ns   = sample_ns;
     out.schema_version = AEGIS_SCHEMA_V;
     out.flags          = flags;
 
@@ -203,19 +191,13 @@ void publish_estimate(zmq::socket_t& pub, const EKF_CA& ekf,
 
 } // namespace
 
-int main(int argc, char** argv)
+int run_stream(zmq::context_t& ctx, const std::string& sub_addr, const std::string& pub_addr)
 {
-    std::signal(SIGINT,  on_sigint);
-    std::signal(SIGTERM, on_sigint);
-
-    const std::string sub_addr = (argc > 1) ? argv[1] : "tcp://127.0.0.1:5555";
-    const std::string pub_addr = (argc > 2) ? argv[2] : "tcp://*:5556";
-
-    zmq::context_t ctx(1);
     zmq::socket_t  sub(ctx, zmq::socket_type::sub);
     sub.set(zmq::sockopt::subscribe, "");
     sub.set(zmq::sockopt::rcvhwm,    16);
     sub.set(zmq::sockopt::conflate,  0);    // keep order, but small HWM => fresh
+    sub.set(zmq::sockopt::rcvtimeo, 200);  // Recheck shutdown even when idle.
     sub.connect(sub_addr);
 
     zmq::socket_t  pub(ctx, zmq::socket_type::pub);
@@ -225,8 +207,17 @@ int main(int argc, char** argv)
     std::cerr << "[trk] subscribed to " << sub_addr
               << "  publishing on "     << pub_addr << '\n';
 
-    // Synthetic measurement noise (the link is lossless; we simulate the sensor).
-    std::mt19937_64 rng{0xC0FFEEull};
+    // Synthetic measurement noise.
+    uint32_t seed = 0xC0FFEEu;
+    if (const char* value = std::getenv("AEGIS_TRACKER_SEED")) {
+        const auto end = value + std::strlen(value);
+        auto [ptr, error] = std::from_chars(value, end, seed);
+        if (error != std::errc{} || ptr != end) {
+            std::cerr << "AEGIS_TRACKER_SEED must be a decimal uint32\n";
+            return 2;
+        }
+    }
+    std::mt19937_64 rng{seed};
     std::normal_distribution<double> n_pos(0.0, R_POS_STD);
     std::normal_distribution<double> n_vel(0.0, R_VEL_STD);
 
@@ -252,8 +243,8 @@ int main(int argc, char** argv)
 
         TrackPacket in{};
         std::memcpy(&in, msg.data(), sizeof(TrackPacket));
-        if (in.schema_version != AEGIS_SCHEMA_V) {
-            std::cerr << "[trk] WARN: schema mismatch v" << in.schema_version << '\n';
+        if (in.schema_version != AEGIS_SCHEMA_V || in.producer_id != AEGIS_PRODUCER_SIMULATOR) {
+            std::cerr << "[trk] WARN: incompatible packet v" << in.schema_version << '\n';
             continue;
         }
 
@@ -265,11 +256,11 @@ int main(int argc, char** argv)
         if (!ekf.initialised()) {
             ekf.seed(z);
             last_ts_ns = in.timestamp_ns;
-            publish_estimate(pub, ekf, ++out_seq, AEGIS_FLAG_NONE);
+            publish_estimate(pub, ekf, ++out_seq, AEGIS_FLAG_NONE, in.timestamp_ns);
             continue;
         }
 
-        // dt from producer-side timestamps (TAI, monotonic across the link).
+        // dt from producer-side timestamps (simulation time).
         double dt = (in.timestamp_ns >= last_ts_ns)
                   ? double(in.timestamp_ns - last_ts_ns) * 1e-9
                   : 0.0;
@@ -281,7 +272,7 @@ int main(int argc, char** argv)
 
         const uint16_t flags = (d2 > GATE_CHI2_99) ? AEGIS_FLAG_MANEUVER
                                                    : AEGIS_FLAG_NONE;
-        publish_estimate(pub, ekf, ++out_seq, flags);
+        publish_estimate(pub, ekf, ++out_seq, flags, in.timestamp_ns);
 
         if ((out_seq % 200u) == 0u) {
             std::cerr << "[trk] seq=" << out_seq
@@ -294,3 +285,17 @@ int main(int argc, char** argv)
     std::cerr << "[trk] shutting down (seq=" << out_seq << ")\n";
     return 0;
 }
+
+#ifndef AEGIS_INPROC_TEST
+int main(int argc, char** argv)
+{
+    std::signal(SIGINT,  on_sigint);
+    std::signal(SIGTERM, on_sigint);
+
+    const std::string sub_addr = (argc > 1) ? argv[1] : "tcp://127.0.0.1:5555";
+    const std::string pub_addr = (argc > 2) ? argv[2] : "tcp://127.0.0.1:5556";
+
+    zmq::context_t ctx(1);
+    return run_stream(ctx, sub_addr, pub_addr);
+}
+#endif

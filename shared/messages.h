@@ -6,17 +6,13 @@
  *
  *  Design constraints
  *  ------------------
- *   1.  C ABI compatible (no C++-only features) so that Julia (`Base.unsafe_load`
- *       on a `Ptr{TrackPacket}`) and Python (`ctypes.Structure` / `numpy.dtype`)
- *       can map the bytes 1:1 without any serialisation layer.
- *   2.  Explicit padding + `alignas(64)` => the whole struct occupies exactly
- *       128 bytes (2 cache lines on x86_64). No compiler-inserted padding,
- *       no endianness ambiguity (we mandate little-endian, native on x86_64
- *       and ARM64 used in WSL2 / desktop hosts).
- *   3.  All floating point fields are IEEE-754 binary64 (double precision) to
- *       preserve the sub-mm metrology heritage; integer fields are fixed-width.
- *   4.  Timestamp is an unsigned 64-bit integer expressing nanoseconds since
- *       the Unix epoch on `CLOCK_TAI` (see README §Clock Synchronisation).
+ *   1.  Julia writes explicit fields and Python uses struct.unpack.
+ *   2.  Use little-endian hosts. Field offsets and the 128-byte stride
+ *       are checked below in both C11 and C++20.
+ *   3.  Floating-point payloads use IEEE-754 binary64. Integers have fixed widths.
+ *   4.  The simulator sets a Unix epoch once and adds simulated elapsed ns.
+ *       Tracker and IR copy the sample timestamp. Engagement diagnostics
+ *       use host Unix time. These fields cannot measure transport latency.
  *
  *  Memory layout (offsets are bytes, computed and asserted at compile time):
  *
@@ -25,9 +21,9 @@
  *        0      4     packet_id            (monotonic per-publisher counter)
  *        4      4     producer_id          (1=sim, 2=tracker, 3=orchestrator,
  *                                            4=interceptor, 5=IR sensor)
- *        8      8     timestamp_ns         (CLOCK_TAI, ns since Unix epoch)
+ *        8      8     timestamp_ns         (see time semantics above)
  *       16     48     state[6]             (x,y,z, vx,vy,vz)            [m, m/s]
- *       64     48     cov_diag[6]          (sigma^2 of the 6 state comps)
+ *       64     48     cov_diag[6]          (producer-specific, see README)
  *      112      2     schema_version       (bump on breaking changes)
  *      114      2     flags                (see AegisFlags enum)
  *      116     12     _padding             (to reach 128B / 2 cache lines)
@@ -38,7 +34,7 @@
  *  Fire-control upgrade (schema_version == 1, byte-compatible):
  *
  *    A second 128-byte message type, `EngagementPacket`, is published by the
- *    Python `engagement_engine` process on `tcp://*:5557`. It mirrors
+ *    Python `engagement_engine` process on `tcp://127.0.0.1:5557`. It mirrors
  *    `TrackPacket`'s layout (same offsets for id/timestamp/state/cov/flags)
  *    so that subscribers can sniff either stream with the same struct
  *    unpack format. The semantic mapping is:
@@ -85,7 +81,7 @@ enum AegisProducer {
     AEGIS_PRODUCER_TRACKER      = 2u,
     AEGIS_PRODUCER_ORCHESTRATOR = 3u,
     AEGIS_PRODUCER_INTERCEPTOR  = 4u,  /* fire-control / PN guidance engine    */
-    AEGIS_PRODUCER_IR_SENSOR    = 5u   /* passive IRST sensor (tcp://*:5558)   */
+    AEGIS_PRODUCER_IR_SENSOR    = 5u   /* passive IRST sensor (tcp://127.0.0.1:5558)   */
 };
 
 /* Bit flags. */
@@ -103,26 +99,28 @@ enum AegisFlags {
 #define AEGIS_STATE_DIM   6u   /* (x,y,z, vx,vy,vz)                           */
 #define AEGIS_SCHEMA_V    1u
 
-#pragma pack(push, 1)
-typedef struct AEGIS_ALIGNAS(64) TrackPacket {
-    uint32_t packet_id;             /*  0 .. 4   */
+/* Align the first member for both C11 and C++20. The field order uses
+ * natural alignment. Assert every offset below instead of packing members. */
+typedef struct TrackPacket {
+    AEGIS_ALIGNAS(64) uint32_t packet_id;             /*  0 .. 4   */
     uint32_t producer_id;           /*  4 .. 8   */
-    uint64_t timestamp_ns;          /*  8 .. 16  CLOCK_TAI ns since epoch     */
+    uint64_t timestamp_ns;          /*  8 .. 16  producer time in ns          */
 
     double   state[AEGIS_STATE_DIM];     /* 16 .. 64  position[3] | velocity[3]  */
-    double   cov_diag[AEGIS_STATE_DIM];  /* 64 .. 112 diagonal of P (variances)  */
+    double   cov_diag[AEGIS_STATE_DIM];  /* 64 .. 112 producer-specific fields   */
 
     uint16_t schema_version;        /* 112 .. 114 */
     uint16_t flags;                 /* 114 .. 116 */
     uint8_t  _padding[12];          /* 116 .. 128 (zeroed by producers)        */
 } TrackPacket;
-#pragma pack(pop)
+
 
 /* --- Compile-time invariants --------------------------------------------- */
 AEGIS_STATIC_ASSERT(sizeof(TrackPacket) == 128,
                     "TrackPacket must be exactly 128 bytes (2 cache lines)");
 
-#if defined(__cplusplus)
+#if defined(__cplusplus) || (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L)
+AEGIS_STATIC_ASSERT(alignof(TrackPacket) == 64, "TrackPacket alignment");
 AEGIS_STATIC_ASSERT(offsetof(TrackPacket, packet_id)      ==   0, "off pkt_id");
 AEGIS_STATIC_ASSERT(offsetof(TrackPacket, producer_id)    ==   4, "off prod_id");
 AEGIS_STATIC_ASSERT(offsetof(TrackPacket, timestamp_ns)   ==   8, "off ts");
@@ -141,7 +139,7 @@ AEGIS_STATIC_ASSERT(offsetof(TrackPacket, flags)          == 114, "off flags");
  *  header comment at the top of this file).
  *
  *  Producer:  AEGIS_PRODUCER_INTERCEPTOR (4)
- *  Endpoint:  tcp://*:5557 (PUB)
+ *  Endpoint:  tcp://127.0.0.1:5557 (PUB)
  * ------------------------------------------------------------------------- */
 typedef TrackPacket EngagementPacket;
 

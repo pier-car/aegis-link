@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AEGIS-LINK EKF Workbench</title>
-<meta name="description" content="Interactive, zero-backend target + 9-D constant-acceleration EKF simulator with a live 128-byte packet inspector.">
+<title>AEGIS-LINK Kalman Workbench</title>
+<meta name="description" content="Interactive, zero-backend target + 9-D constant-acceleration Kalman filter simulator with a live 128-byte packet inspector.">
 <style>
 :root{
   color-scheme:dark;
@@ -97,13 +97,51 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
 .facts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
 .howto{margin-top:10px;font-size:13px;color:#c3cddb}
 .howto ol{margin:4px 0;padding-left:20px}
+
+main,aside,.layout>*,.grid2>*,.notes .cols>*,.pillars>*,.card,.diag>*,.tile{min-width:0}
+.seg,.ctl .row{flex-wrap:wrap}
+a,summary,h1 span,.overview b{color:var(--acc)}
+summary{cursor:pointer;font-size:13px;width:fit-content;margin-top:8px}
+.overview{background:linear-gradient(112deg,#112439,#101922);border-color:#28435c}
+.overview .lead{max-width:100%;margin-bottom:5px}
+.overview h2{color:#8cdfff}
+.scope{color:#b4c6d8;font-size:13px}
+button.primary{background:#50d9b7;color:#091720;border:1px solid #50d9b7;font-weight:bold}
+#btnPlay{min-width:84px}
+.bar button,.bar select,.bar input{min-height:36px}
+.notes .cols{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
+.tile:has(#t_rmse){border-color:#50d9b7}
+@media(max-width:980px){
+  aside{order:2}
+  main{order:1}
+  .bar{position:static}
+  .layout{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:600px){
+  body{padding:0 10px 24px}
+  .grid2{grid-template-columns:minmax(0,1fr)}
+  .overview .lead{font-size:13px}
+  .diag{grid-template-columns:1fr}
+  .tile .v{font-size:14px}
+  .bar{gap:7px}
+  .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .tile:first-child{grid-column:span 2}
+  .tile .k,.tile .s{font-size:10px}
+  .seg button{min-height:36px}
+  .bar span[style]{display:none}
+  .howto,.small,.notes p,.notes li{overflow-wrap:anywhere}
+  .tiles .tile:nth-child(n+6){display:none}
+  .tiles.show-all .tile{display:block}
+  #extraStats{display:inline-block;margin-top:8px}
+}
+@media(min-width:601px){#extraStats{display:none}}
 </style>
 </head>
 <body>
 <header>
   <div>
-    <h1>AEGIS-LINK · Target &amp; EKF Diagnostic Workbench</h1>
-    <p>Standalone browser re-implementation of the documented ballistic target + OU-wind truth model, the 9-D constant-acceleration EKF with χ² innovation gating, and the 128-byte wire contract. No backend, no network, no dependencies.</p>
+    <h1>AEGIS-LINK <span> / </span> Flight reconstruction</h1>
+    <p>Interactive Kalman filter experiment · JavaScript · synthetic data</p>
   </div>
   <div class="chips" aria-live="polite">
     <span class="chip" id="chipState">PAUSED</span>
@@ -113,33 +151,35 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
 </header>
 
 <section class="card overview" id="overview" aria-labelledby="ovh">
-  <h2 id="ovh">Project overview · how the pieces fit</h2>
-  <p class="lead">AEGIS-LINK is a multi-process target-tracking pipeline. A simulated ballistic target is observed through a noisy sensor, a 9-state Extended Kalman Filter estimates its trajectory, and every stage talks over a fixed 128-byte binary packet. This page runs the same models live in your browser so you can see how well the filter tracks, whether it can be trusted, and exactly what goes on the wire.</p>
+  <h2 id="ovh">Where is the object really going?</h2>
+  <p class="lead">Press <b>Play</b> to compare a simulated flight with its estimated path. After 10 simulated seconds, compare the raw and filtered position errors on the same samples.</p>
+  <div class="scope">The filter reads simulated position and velocity. Passive infrared observations are logged separately in Python. No active radar is modelled.</div>
+  <details><summary>How the simulation works</summary>
   <div class="pillars">
     <div class="pillar"><div class="n">01 · TARGET SIMULATION</div><h3>Ground truth with stochastic wind</h3>
       <p>A target launched at 250 m/s climb under gravity, perturbed by an Ornstein–Uhlenbeck wind-acceleration process (τ = 2 s). It publishes true position and velocity at 100 Hz. You can inject a 30 m/s² manoeuvre to stress the tracker.</p></div>
-    <div class="pillar"><div class="n">02 · 9-D CONSTANT-ACCELERATION EKF</div><h3>Estimate, then check its honesty</h3>
-      <p>State = position, velocity, acceleration (9-D). Measurements are noisy position + velocity. A χ² innovation gate rejects outliers and flags MANEUVER. Consistency charts (error vs 1σ/3σ, ANEES, rejection rate) show whether the filter's own uncertainty is believable.</p></div>
+    <div class="pillar"><div class="n">02 · 9-D CONSTANT-ACCELERATION FILTER</div><h3>Estimate, then check its honesty</h3>
+      <p>State = position, velocity, acceleration (9-D). Measurements are noisy position + velocity. A χ² innovation gate rejects outliers and flags MANEUVER. Consistency charts (error vs 1σ/3σ, ANEES, rejection rate) show how the errors compare with the reported uncertainties.</p></div>
     <div class="pillar"><div class="n">03 · 128-BYTE PACKET TELEMETRY</div><h3>One fixed wire contract</h3>
       <p>Truth (producer 1) and estimate (producer 2) are each packed into a little-endian 128-byte <span class="mono">TrackPacket</span>: ids, timestamp, 6 state values, 6 covariance-diagonal values, schema version, flags. The inspector shows the hex, every field, and validates arbitrary pasted packets.</p></div>
   </div>
   <div class="flow" aria-label="Data flow">
     <span class="b">Truth model (100 Hz)</span><span class="a">+ sensor noise →</span>
-    <span class="b">EKF predict / gate / update</span><span class="a">→ estimate + covariance →</span>
+    <span class="b">Kalman predict / gate / update</span><span class="a">→ estimate + covariance →</span>
     <span class="b">2 × 128-byte packets</span><span class="a">→</span>
-    <span class="b">Orchestrator-style χ² check</span>
+    <span class="b">Paired residual score</span>
   </div>
   <div class="facts" aria-label="Key facts">
     <span class="chip on">9 states: p, v, a</span><span class="chip on">Joseph-form update</span><span class="chip on">χ² gate, 6 DOF</span><span class="chip on">128 B / packet</span><span class="chip on">0 dependencies</span><span class="chip">seeded &amp; repeatable</span>
   </div>
-  <div class="howto"><b>Try this in 30 seconds:</b>
+  <div class="howto"><b>Reading the results</b>
     <ol>
-      <li>Press <b>Play</b> and watch the position error stay under the 1σ/3σ bounds while ANEES settles near 6 (chip turns “consistent”).</li>
-      <li>Tick <b>auto at t = 10 s</b> (or click <b>Inject manoeuvre</b>) with policy <i>As audited</i>: the gate rejects everything and the filter diverges.</li>
-      <li>Switch the policy to a proposed recovery and rerun the same seed to see the track recover.</li>
-      <li>Scroll to the <b>Telemetry inspector</b> to read the live packet byte by byte.</li>
+      <li>Press <b>Play</b>. After 10 simulated seconds, compare the raw and filtered 3D position RMSE for the same samples. The filter also uses velocity and past measurements.</li>
+      <li>Pause to inspect a packet. Changing model parameters starts a fresh run with the selected seed.</li>
+      <li>The +37 s option deliberately reproduces a timestamp mismatch. Watch the matched count.</li>
     </ol>
   </div>
+  </details>
 </section>
 
 <div class="bar" role="toolbar" aria-label="Simulation controls">
@@ -151,18 +191,18 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
   <label class="inl">Chart window
     <select id="selWin"><option value="10">10 s</option><option value="30">30 s</option><option value="all" selected>Full run</option></select>
   </label>
-  <label class="inl">Seed <input type="number" id="inSeed" value="668181" style="width:90px"></label>
+  <label class="inl">Seed <input type="number" id="inSeed" min="0" max="4294967295" step="1" value="668181" style="width:90px"></label>
   <span style="flex:1"></span>
   <button id="btnKick" title="Add 30 m/s² lateral (+y) acceleration to the truth for 2 s">⚡ Inject manoeuvre (30 m/s², 2 s)</button>
   <label class="inl"><input type="checkbox" id="chkAuto"> auto at t = 10 s</label>
 </div>
 
 <div class="layout">
-<aside>
+<aside id="controls">
   <div class="card">
     <h2>Presets</h2>
     <div class="presets" id="presets"></div>
-    <p class="small" style="margin:8px 0 0">Parameters apply live from the current sample onward. Wind and sensor noise use separate RNG streams, so changing sensor noise or filter tuning never changes the truth trajectory for a given seed.</p>
+    <p class="small" style="margin:8px 0 0">Changes restart the experiment with the selected seed. Wind and measurement noise use separate random streams.</p>
   </div>
   <div class="card"><h2>Target truth (SDE)</h2><div id="gTruth"></div></div>
   <div class="card"><h2>Sensor noise (truth side)</h2><div id="gSensor"></div></div>
@@ -174,26 +214,27 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
     <div class="ctl"><div class="row"><span>Gate-rejection policy</span></div>
       <select id="selRec" style="width:100%"><option value="none" selected>As audited: discard, no recovery</option><option value="inflate">Proposed: inflate P ×100 after 5 rejects</option><option value="reseed">Proposed: re-seed from measurement after 5 rejects</option></select></div>
     <div class="ctl"><div class="row"><span>Sim ↔ tracker clock domain</span></div>
-      <select id="selClock" style="width:100%"><option value="0" selected>Aligned (offset 0 s)</option><option value="37">Julia time()+37 s vs kernel TAI offset 0</option></select></div>
+      <select id="selClock" style="width:100%"><option value="0" selected>Aligned (offset 0 s)</option><option value="37">Injected fault (+37 s)</option></select></div>
   </div>
 </aside>
 
 <main>
   <div class="tiles" id="tiles"></div>
+  <button id="extraStats" aria-expanded="false" aria-controls="tiles">More diagnostics</button>
 
   <div class="grid2">
     <section class="card">
       <div class="chead"><h2>Trajectory (drag to rotate)</h2>
         <div class="seg" id="viewSeg"><button data-v="iso" class="on">Iso</button><button data-v="side">Side XZ</button><button data-v="top">Top XY</button></div></div>
       <canvas id="cv3d" height="330" tabindex="0" aria-label="3D trajectory view"></canvas>
-      <div class="legend"><span><i style="border-color:var(--truth)"></i>truth</span><span><i style="border-color:var(--est)"></i>EKF estimate</span><span><i class="dot" style="background:var(--bad)"></i>gate rejection</span><span id="ext3d"></span></div>
+      <div class="legend"><span><i style="border-color:var(--truth)"></i>truth</span><span><i style="border-color:var(--est)"></i>Kalman estimate</span><span><i class="dot" style="background:var(--bad)"></i>gate rejection</span><span id="ext3d"></span></div>
       <p class="small" style="margin:6px 0 0">At km scale a healthy estimate overlaps truth; use the error panels for sub-metre detail. ENU, z up, metres.</p>
     </section>
-    <section class="card"><div class="chead"><h2>Position error vs. 1σ / 3σ bound</h2><span class="ro" id="ro0"></span></div>
+    <section class="card"><div class="chead"><h2>Position error vs. 1× / 3× RMS scale</h2><span class="ro" id="ro0"></span></div>
       <canvas id="cv0" height="330" aria-label="Position error chart"></canvas>
       <div class="legend"><span><i style="border-color:var(--err)"></i>|e<sub>p</sub>|</span><span><i style="border-color:#8a98ab;border-top-style:dashed"></i>σ<sub>p</sub> = √Σcov[0:3]</span><span><i style="border-color:var(--bad);border-top-style:dashed"></i>3σ<sub>p</sub></span><span>shaded = injected manoeuvre</span></div>
     </section>
-    <section class="card"><div class="chead"><h2>Velocity error vs. 1σ / 3σ bound</h2><span class="ro" id="ro1"></span></div>
+    <section class="card"><div class="chead"><h2>Velocity error vs. 1× / 3× RMS scale</h2><span class="ro" id="ro1"></span></div>
       <canvas id="cv1" height="260" aria-label="Velocity error chart"></canvas>
       <div class="legend"><span><i style="border-color:var(--err)"></i>|e<sub>v</sub>|</span><span><i style="border-color:#8a98ab;border-top-style:dashed"></i>σ<sub>v</sub></span><span><i style="border-color:var(--bad);border-top-style:dashed"></i>3σ<sub>v</sub></span></div>
     </section>
@@ -219,9 +260,10 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
     <div style="overflow-x:auto"><table id="fieldTbl"><thead><tr><th>Offset</th><th>Field</th><th>Type</th><th>Value</th><th>Meaning</th></tr></thead><tbody></tbody></table></div>
     <div class="msg" id="pktMsg"></div>
     <h3>Decode any packet</h3>
-    <p class="small" style="margin:0 0 6px">Paste 128 bytes as hex (whitespace ignored). Validation mirrors the subscriber rules: length, <span class="mono">schema_version = 1</span>, known <span class="mono">producer_id</span>, finite fields, and per-producer <span class="mono">cov_diag</span> semantics.</p>
+    <p class="small" style="margin:0 0 6px">Paste 128 bytes as hex (whitespace ignored). The browser checks length, <span class="mono">schema_version = 1</span>, known <span class="mono">producer_id</span>, finite fields, and per-producer <span class="mono">cov_diag</span> semantics.</p>
     <textarea id="hexIn" spellcheck="false" aria-label="Packet hex input"></textarea>
-    <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button id="btnDecode">Decode</button><button id="btnLoadCur">Load current packet</button><button id="btnSampleIR">Sample IR packet (pid 5)</button><button id="btnBad">Corrupt: schema 2 + NaN</button></div>
+    <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap"><button id="btnDecode">Decode</button><button id="btnLoadCur">Load current packet</button><button id="btnSampleIR">Decode a Python IR sample</button><button id="btnBad">Corrupt: schema 2 + NaN</button></div>
+    <p class="small">The IR example is a recorded 128-byte output from the Python infrared model with synthetic input. Its last two diagnostic fields carry SNR and atmospheric transmission. This fixed example is independent of the current run.</p>
     <div id="decOut"></div>
   </section>
 
@@ -234,9 +276,9 @@ footer{margin-top:18px;color:var(--mut);font-size:12px}
     <h2>Architecture &amp; filter notes</h2>
     <div class="flow">
       <span class="b">Julia SDE truth</span><span class="a">:5555 pid 1 →</span>
-      <span class="b">C++20 / Eigen EKF (9-D CA)</span><span class="a">:5556 pid 2 →</span>
-      <span class="b">Python orchestrator χ² / lock FSM</span>
-      <span class="a">· · ·</span><span class="b na">IRST :5558 pid 5 (not simulated)</span><span class="b na">Engagement :5557 pid 4 (not simulated)</span>
+      <span class="b">C++20 / Eigen KF (9-D CA)</span><span class="a">:5556 pid 2 →</span>
+      <span class="b">Python residual log + local status</span>
+      <span class="a">· · ·</span><span class="b na">IRST · separate Python log / fixed example in inspector</span><span class="b na">Engagement :5557 pid 4 (not simulated)</span>
     </div>
     <div class="cols">
       <div>
@@ -262,16 +304,16 @@ seed: P₀ = diag(0.05²×3, 0.20²×3, 25×3), a₀ = 0</div>
       <div>
         <h3>What to look at</h3>
         <ul>
-          <li><b>Consistency.</b> Tracking error should sit near the 1σ<sub>p</sub> line, ANEES near 6, and the rejection rate near the gate's false-alarm rate (≈1 % at 99 %). Sweep <i>q</i> and the R multiplier: too small a <i>q</i> or R makes P optimistic (ANEES ≫ 6, error above 3σ); too large makes it pessimistic.</li>
-          <li><b>Gate without recovery.</b> Inject the 30 m/s² kick with the policy set to <i>As audited</i>. Once innovations leave the gate every measurement is discarded, the prediction coasts, error grows to hundreds of metres and the <span class="mono">MANEUVER</span> flag sticks. Switch the policy to a proposed recovery and repeat with the same seed.</li>
-          <li><b>Clock domains.</b> Selecting the +37 s mismatch makes every estimate/truth pair fall outside the orchestrator's 50 ms window, so the orchestrator's matched count stays at zero with no error raised.</li>
+          <li><b>Reading uncertainty.</b> σ<sub>p</sub> is the square root of the sum of the three position variances. It gives a scale for the 3D error. It is not a one-dimensional confidence interval. Consecutive errors are correlated, so ANEES bands are descriptive.</li>
+          <li><b>Rejected measurements.</b> A rejection can reflect a noisy observation or a mismatch with the model. A single flag cannot establish the cause.</li>
+          <li><b>Time.</b> The tracker copies the sample timestamp. The optional clock fault shifts only the demo truth timestamp and prevents exact pairing.</li>
           <li><b>Invalid data.</b> Non-finite packet fields are counted and skipped rather than treated as gate pass or fail.</li>
         </ul>
         <h3>Scope &amp; fidelity</h3>
         <ul>
-          <li>Mirrored: truth model parameters, 9-D CA EKF (F, Q, Joseph update, Mahalanobis gate), wire layout, flag bits, per-producer <span class="mono">cov_diag</span> semantics, orchestrator <i>d²</i> with <span class="mono">S_diag = cov + R</span> and 50 ms matching.</li>
+          <li>Mirrored: truth model parameters, 9-D linear CA filter (F, Q, Joseph update, Mahalanobis gate), wire layout, flag bits, per-producer <span class="mono">cov_diag</span> semantics, orchestrator <i>d²</i> with <span class="mono">S_diag = cov + R</span> and 50 ms matching.</li>
           <li>Not mirrored: SOSRI adaptive stepping and Julia's RNG stream (seed gives repeatable, not bit-identical, runs); wall-clock pacing and ZeroMQ queueing; the IRST sensor model; the engagement engine. Recovery policies are proposals, not repository code.</li>
-          <li>ANEES bands assume independent samples. EKF errors are autocorrelated, so treat the band as a guide.</li>
+          <li>ANEES bands assume independent samples. Filter errors are autocorrelated, so treat the band as a guide.</li>
         </ul>
         <h3>Reading the packet</h3>
         <p><span class="mono">cov_diag</span> is a variance diagonal only for pid 1 and 2 (and slots 0–3 of pid 5). For pid 5 slots 4–5 are SNR and transmission τ; for pid 4 all six slots are engagement telemetry. A generic decoder must branch on <span class="mono">producer_id</span>, which is why the inspector does.</p>
@@ -279,12 +321,7 @@ seed: P₀ = diag(0.05²×3, 0.20²×3, 25×3), a₀ = 0</div>
     </div>
   </section>
 
-  <section class="card howto" id="howto">
-    <h2>View it locally &amp; publish on GitHub Pages</h2>
-    <p style="margin:0 0 4px"><b>Locally:</b> this is a single self-contained file. Double-click <span class="mono">docs/index.html</span> to open it in any modern browser, or serve the folder: <span class="mono">python3 -m http.server 8000 --directory docs</span> then visit <span class="mono">http://localhost:8000</span>.</p>
-    <p style="margin:0"><b>GitHub Pages:</b> commit and push <span class="mono">docs/index.html</span>, then in the repository go to <b>Settings → Pages</b>, set <b>Source</b> to <i>Deploy from a branch</i>, choose your default branch and the <b>/docs</b> folder, and save. The site appears at <span class="mono">https://&lt;user&gt;.github.io/&lt;repo&gt;/</span> after about a minute.</p>
-  </section>
-  <footer>Single self-contained file. Host from <span class="mono">/docs</span> on GitHub Pages or open locally. All numbers are generated in your browser.</footer>
+  <footer><a href="https://github.com/pier-car/aegis-link">Source and reproducible checks ↗</a> · Browser experiment by Pierpaolo Careddu</footer>
 </main>
 </div>
 
@@ -354,7 +391,7 @@ class EKF{
 const FLAGS=[[0x0001,'MANEUVER'],[0x0002,'LOST_TRK'],[0x0004,'LOCKED'],[0x0008,'ENGAGED'],[0x0010,'KILL'],[0x0020,'MISS'],[0x8000,'TEST']];
 const FLAG_MANEUVER=1;
 const BASE_NS=1780000000000000000n;
-const PRODUCERS={1:'simulator (truth)',2:'EKF tracker',3:'orchestrator (reserved, unused)',4:'engagement engine',5:'IR sensor'};
+const PRODUCERS={1:'simulator (truth)',2:'Kalman tracker',3:'orchestrator (reserved, unused)',4:'engagement engine',5:'IR sensor'};
 function packTrack(pktId,pid,tsNs,state,cov,flags,schema=1){
   const b=new ArrayBuffer(128),dv=new DataView(b);
   dv.setUint32(0,pktId>>>0,true);dv.setUint32(4,pid,true);dv.setBigUint64(8,tsNs,true);
@@ -373,6 +410,8 @@ function unpackTrack(buf){
   const nf=o.state.concat(o.cov).filter(v=>!isFinite(v)).length;
   if(nf)o.issues.push(['bad',nf+' non-finite field(s): treat as invalid, do not count as gate pass/fail']);
   else if((o.pid===1||o.pid===2)&&o.cov.slice(0,6).some(v=>v<0))o.issues.push(['bad','negative variance in cov_diag (P-matrix error)']);
+  if(o.pid===5 && (o.cov.slice(0,5).some(v=>v<0)||o.cov[5]<0||o.cov[5]>1))
+    o.issues.push(['bad','invalid IR variance, SNR or transmission']);
   if(!o.padZero)o.issues.push(['warn','padding bytes 116–127 are not zero']);
   return o}
 function covMeaning(pid,i){
@@ -412,7 +451,7 @@ function buildSliders(){
     const toV=x=>d.log?d.min*Math.pow(d.max/d.min,x/1000):+x;
     const toX=v=>d.log?1000*Math.log(v/d.min)/Math.log(d.max/d.min):v;
     d.set=v=>{P[d.id]=v;inp.value=toX(v);out.textContent=fmtP(d,v);dirty=true};
-    inp.addEventListener('input',()=>d.set(toV(+inp.value)));
+    inp.addEventListener('input',()=>{d.set(toV(+inp.value));resetSim()});
     document.getElementById(d.grp).appendChild(el);d.set(d.val);sliders[d.id]=d}}
 function applyPreset(name){const p=Object.assign({},PRESETS['Repo baseline'],PRESETS[name]);for(const k in p)sliders[k].set(p[k])}
 
@@ -420,17 +459,20 @@ function applyPreset(name){const p=Object.assign({},PRESETS['Repo baseline'],PRE
 const DT=0.01,G=9.80665,R_DIAG=[.05**2,.05**2,.05**2,.2**2,.2**2,.2**2],COV_TRUTH=[1e-6,1e-6,1e-6,1e-4,1e-4,1e-4];
 let S,running=false,dirty=true,speed=2,winSel='all';
 function newState(){
-  const seed=(parseInt(document.getElementById('inSeed').value,10)||0)>>>0;
+  const field=document.getElementById("inSeed");
+  const input=field.valueAsNumber;
+  const seed=Number.isInteger(input) && input>=0 && input<2**32 ? input : 668181;
+  field.value=String(seed);
   return{t:0,r:[0,0,10],v:[50,0,250],W:[0,0,0],rngW:new Gauss(seed),rngM:new Gauss((seed^0x9E3779B9)>>>0),
     ekf:new EKF(),ended:false,kickLeft:0,autoDone:false,bands:[],pktT:0,pktE:0,
     T:[],tx:[],ty:[],tz:[],ex:[],ey:[],ez:[],errP:[],errV:[],sigP:[],sigV:[],s3P:[],s3V:[],
     d2:[],d2rej:[],d2ok:[],nees:[],anees:[],aLo:[],aHi:[],rr:[],rrExp:[],cumRej:[0],cumUpd:[0],cumNees:[0],
     rejX:[],mm:{lo:[0,0,0],hi:[0,0,0]},
-    n3:0,nIn3:0,mxErr:0,mxErrT:0,rmseSum:0,rmseN:0,
+    n3:0,nIn3:0,mxErr:0,mxErrT:0,rmseSum:0,rawSum:0,rmseN:0,
     orch:{matched:0,unmatched:0,d2sum:0,streak:0,alerts:0},nonfinite:0,resets:0,recov:0,
     lastT:null,lastE:null,flagsE:0,clockMs:0};
 }
-function resetSim(){S=newState();running=false;setRunUI();dirty=true;for(const c of charts)c.hover=null}
+function resetSim(){acc=0;S=newState();running=false;setRunUI();dirty=true;for(const c of charts)c.hover=null}
 
 function stepSim(){
   if(S.ended)return;
@@ -470,9 +512,9 @@ function stepSim(){
   const est=[K.x[0],K.x[1],K.x[2],K.x[3],K.x[4],K.x[5]],pc=[0,1,2,3,4,5].map(i=>K.P[i*10]);
   S.pktE++;const tsE=BASE_NS+BigInt(Math.round(S.t*1e9));
   S.lastE={id:S.pktE,pid:2,ts:tsE,state:est,cov:pc,flags};
-  // --- orchestrator view (50 ms match window, S_diag = cov + R)
+  // --- orchestrator view (exact event time, S_diag = cov + R)
   const dms=Number(tsE-tsT)/1e6;S.clockMs=dms;
-  if(Math.abs(dms)<=50){S.orch.matched++;let dd=0;for(let i=0;i<6;i++){const ei=est[i]-tr[i];dd+=ei*ei/(Math.max(pc[i],1e-12)+R_DIAG[i])}
+  if(tsE===tsT){S.orch.matched++;let dd=0;for(let i=0;i<6;i++){const ei=est[i]-tr[i];dd+=ei*ei/(Math.max(pc[i],1e-12)+R_DIAG[i])}
     S.orch.d2sum+=dd;if(dd>16.81){if(++S.orch.streak===3)S.orch.alerts++}else S.orch.streak=0}
   else S.orch.unmatched++;
   // --- records
@@ -496,7 +538,7 @@ function stepSim(){
   for(let i=0;i<3;i++){const v=tr[i];if(S.T.length===1||v<S.mm.lo[i])S.mm.lo[i]=v;if(S.T.length===1||v>S.mm.hi[i])S.mm.hi[i]=v}
   if(S.t>0.5){S.n3++;if(eP<=3*sP)S.nIn3++}
   if(eP>S.mxErr){S.mxErr=eP;S.mxErrT=S.t}
-  if(S.t>10){S.rmseSum+=eP*eP;S.rmseN++}
+  if(S.t>10){S.rawSum+=(z[0]-tr[0])**2+(z[1]-tr[1])**2+(z[2]-tr[2])**2;S.rmseSum+=eP*eP;S.rmseN++}
 }
 function chi2cdf6(x){const h=x/2;return 1-Math.exp(-h)*(1+h+h*h/2)} // χ² 6 DOF: closed form
 
@@ -591,27 +633,28 @@ function draw3D(){
   document.getElementById('ext3d').textContent='box '+((hi[0]-lo[0])/1000).toFixed(2)+' × '+((hi[1]-lo[1])/1000).toFixed(2)+' × '+((hi[2]-lo[2])/1000).toFixed(2)+' km'}
 
 /* ============================ Tiles, inspector, diagnostics ============================ */
-const TILES=[['t','Sim time'],['rv','|r| · |v|'],['ep','Pos error |e_p|'],['sp','σ_p (1σ)'],['in3','Within 3σ_p'],['rmse','RMSE pos (t > 10 s)'],['rej','Gate rejections'],['anees','ANEES (1 s)'],['mx','Peak pos error']];
+const TILES=[['rmse','3D RMSE · filtered / raw'],['t','Sim time'],['rv','|r| · |v|'],['ep','Pos error |e_p|'],['sp','σ_p (RMS scale)'],['in3','Within 3σ_p'],['rej','Gate rejections'],['anees','ANEES (1 s)'],['mx','Peak pos error']];
 function buildTiles(){document.getElementById('tiles').innerHTML=TILES.map(t=>`<div class="tile"><div class="k">${t[1]}</div><div class="v" id="t_${t[0]}">–</div><div class="s" id="s_${t[0]}"></div></div>`).join('')}
 function setTile(id,v,s,cls){const e=document.getElementById('t_'+id);e.textContent=v;e.className='v '+(cls||'');document.getElementById('s_'+id).textContent=s||''}
 function verdict(){const n=S.anees.length;if(n<30)return{txt:'warming up',cls:'',chip:''};
   const a=S.anees[n-1],lo=S.aLo[n-1],hi=S.aHi[n-1];
   if(!isFinite(a))return{txt:'warming up',cls:'',chip:''};
-  if(a>hi)return{txt:'optimistic (P too small)',cls:'badc',chip:'bad'};
-  if(a<lo)return{txt:'pessimistic (P too large)',cls:'warnc',chip:'warn'};
-  return{txt:'consistent',cls:'good',chip:'on'}}
+  if(a>hi)return{txt:'above reference',cls:'badc',chip:'bad'};
+  if(a<lo)return{txt:'below reference',cls:'warnc',chip:'warn'};
+  return{txt:'inside reference',cls:'',chip:''}}
 function updateTiles(){
   const n=S.T.length,i=n-1;
   document.getElementById('chipT').textContent='t = '+S.t.toFixed(2)+' s';
-  const v=verdict(),cv=document.getElementById('chipVerdict');cv.textContent='filter: '+v.txt;cv.className='chip '+v.chip;
+  const v=verdict(),cv=document.getElementById('chipVerdict');cv.textContent='ANEES: '+v.txt;cv.className='chip '+v.chip;
   if(!n){TILES.forEach(t=>setTile(t[0],'–'));return}
   const sp=S.sigP[i],ep=S.errP[i];
   setTile('t',S.t.toFixed(2)+' s',S.ended?'ground impact · track ended':S.kickLeft>0?'manoeuvre active':'');
   setTile('rv',Math.hypot(S.tx[i],S.ty[i],S.tz[i]).toFixed(0)+' m',Math.hypot(S.v[0],S.v[1],S.v[2]).toFixed(1)+' m/s');
   setTile('ep',fmtVal(ep)+' m',ep>3*sp?'outside 3σ_p':'inside 3σ_p',ep>3*sp?'badc':'good');
   setTile('sp',fmtVal(sp)+' m','σ_v '+fmtVal(S.sigV[i])+' m/s');
-  const f=S.n3?100*S.nIn3/S.n3:NaN;setTile('in3',isFinite(f)?f.toFixed(1)+' %':'–','expect ≥ ~97–99 %',f<95?'badc':f<98?'warnc':'good');
-  setTile('rmse',S.rmseN?Math.sqrt(S.rmseSum/S.rmseN).toFixed(3)+' m':'–',S.rmseN?'n = '+S.rmseN:'needs t > 10 s');
+  const f=S.n3?100*S.nIn3/S.n3:NaN;setTile('in3',isFinite(f)?f.toFixed(1)+' %':'–','empirical · t > 0.5 s');
+  const cm=sum=>(100*Math.sqrt(sum/S.rmseN)).toFixed(2);
+  setTile('rmse',S.rmseN?cm(S.rmseSum)+' / '+cm(S.rawSum)+' cm':'–',S.rmseN?'t > 10 s · n = '+S.rmseN:'needs t > 10 s');
   const tot=S.cumRej[n],upd=S.cumUpd[n],rate=upd?100*tot/upd:NaN,exp=S.rrExp[i];
   setTile('rej',tot+' / '+upd,isFinite(rate)?rate.toFixed(2)+' % (ideal '+exp.toFixed(2)+' %)':'',rate>3*exp?'badc':rate>1.6*exp?'warnc':'good');
   setTile('anees',isFinite(S.anees[i])?S.anees[i].toFixed(2):'–',v.txt,v.cls);
@@ -624,7 +667,7 @@ function renderPacket(buf,meta){
   document.getElementById('pktMeta').textContent=meta||'';
   document.getElementById('flagRow').innerHTML=FLAGS.map(f=>`<span class="flag ${o.flags&f[0]?'set':''}">0x${f[0].toString(16).padStart(4,'0')} ${f[1]}</span>`).join('');
   const rows=[['0','packet_id','u32',o.pktId,'monotonic per publisher'],['4','producer_id','u32',o.pid+' · '+(PRODUCERS[o.pid]||'unknown'),'routing key (do not rely on port)'],
-    ['8','timestamp_ns','u64',o.ts+'','CLOCK_TAI intended']];
+    ['8','timestamp_ns','u64',o.ts+'','simulation sample time (ns)']];
   for(let i=0;i<6;i++)rows.push([16+8*i,'state['+i+']','f64',fmtE(o.state[i]),stateMeaning(o.pid,i)]);
   for(let i=0;i<6;i++)rows.push([64+8*i,'cov_diag['+i+']','f64',fmtE(o.cov[i]),covMeaning(o.pid,i)[0]]);
   rows.push(['112','schema_version','u16',o.schema,o.schema===1?'accepted':'rejected by subscribers'],['114','flags','u16','0x'+o.flags.toString(16).padStart(4,'0'),FLAGS.filter(f=>o.flags&f[0]).map(f=>f[1]).join(' | ')||'NONE'],['116','padding','12 B',o.padZero?'zero':'non-zero','reserved']);
@@ -636,11 +679,12 @@ function msgHtml(o){if(!o.issues.length)return'<span class="good">✔ valid: len
 function currentPacketBuf(){const p=pktSel==='truth'?S.lastT:S.lastE;return p?packTrack(p.id,p.pid,p.ts,p.state,p.cov,p.flags):null}
 function updateInspector(){
   const p=pktSel==='truth'?S.lastT:S.lastE;
-  if(!p){document.getElementById('hex').textContent='(no packet yet: press Play)';document.querySelector('#fieldTbl tbody').innerHTML='';document.getElementById('pktMsg').textContent='';document.getElementById('flagRow').innerHTML='';return}
-  const buf=packTrack(p.id,p.pid,p.ts,p.state,p.cov,p.flags),{rows,o}=renderPacket(buf,pktSel==='truth'?'stamped sim time + clock offset':'stamped sim time (tracker clock)');
+  if(!p){document.getElementById('pktMeta').textContent='';document.getElementById('hex').textContent='(no packet yet: press Play)';document.querySelector('#fieldTbl tbody').innerHTML='';document.getElementById('pktMsg').textContent='';document.getElementById('flagRow').innerHTML='';return}
+  const buf=packTrack(p.id,p.pid,p.ts,p.state,p.cov,p.flags),{rows,o}=renderPacket(buf,pktSel==='truth'?'sample time + optional fault':'copied sample time');
   fillTable(rows);document.getElementById('pktMsg').innerHTML=msgHtml(o)}
 function decodeHex(){
-  const raw=document.getElementById('hexIn').value.replace(/0x/gi,'').replace(/[^0-9a-f]/gi,''),out=document.getElementById('decOut');
+  const raw=document.getElementById('hexIn').value.replace(/0x/gi,'').replace(/\s/g,''),out=document.getElementById('decOut');
+  if(/[^0-9a-f]/i.test(raw)){out.textContent='Invalid hex characters';return}
   if(raw.length%2||!raw.length){out.innerHTML='<div class="badc">✖ need an even number of hex digits</div>';return}
   const u=new Uint8Array(raw.length/2);for(let i=0;i<u.length;i++)u[i]=parseInt(raw.substr(2*i,2),16);
   const o=unpackTrack(u.buffer);
@@ -651,10 +695,10 @@ function decodeHex(){
 function updateDiag(){
   const n=S.T.length,sec=S.t||1,d=[
    ['Sim cadence','100 Hz'],['Packets :5555 (pid 1)',S.pktT+' ('+(S.pktT/sec).toFixed(0)+'/sim-s)'],['Packets :5556 (pid 2)',S.pktE+' ('+(S.pktE/sec).toFixed(0)+'/sim-s)'],
-   ['Schema / producer failures','0 (internal stream) · decoder box counts separately'],['Non-finite filter outputs',S.nonfinite+(S.nonfinite?' (filter reset)':'')],
+   ['Packet inspector','manual decoding'],['Non-finite filter outputs',S.nonfinite+(S.nonfinite?' (filter reset)':'')],
    ['Gate rejections (last 10 s)',n?(S.cumRej[n]-S.cumRej[Math.max(0,n-1000)])+'':'0'],['Recovery actions fired',S.recov+''],
    ['Orchestrator matched / unmatched',S.orch.matched+' / '+S.orch.unmatched],['Orchestrator mean d² (cov+R)',S.orch.matched?(S.orch.d2sum/S.orch.matched).toFixed(2):'–'],
-   ['Orchestrator 3-frame alerts',S.orch.alerts+''],['Est − truth stamp',S.clockMs.toFixed(1)+' ms'+(Math.abs(S.clockMs)>50?'  ▲ > 50 ms window':'')],
+   ['Orchestrator 3-frame alerts',S.orch.alerts+''],['Est − truth stamp',S.clockMs.toFixed(1)+' ms'+(S.clockMs!==0?'  ▲ unmatched':'')],
    ['Track state',S.ended?'ended at z = 0 (clamped)':running?'live':'idle']];
   document.getElementById('diag').innerHTML=d.map(r=>`<div><span>${r[0]}</span><b class="${String(r[1]).includes('▲')||(r[0].startsWith('Orchestrator matched')&&S.orch.unmatched>0)?'badc':''}">${r[1]}</b></div>`).join('')}
 
@@ -671,14 +715,19 @@ function frame(now){
   requestAnimationFrame(frame)}
 function init(){
   buildSliders();buildTiles();initCharts();resetSim();
-  const pb=document.getElementById('presets');for(const k in PRESETS){const b=document.createElement('button');b.textContent=k;b.onclick=()=>applyPreset(k);pb.appendChild(b)}
+  document.getElementById("extraStats").onclick = e => {
+    const open = document.getElementById("tiles").classList.toggle("show-all");
+    e.target.textContent = open ? "Fewer diagnostics" : "More diagnostics";
+    e.target.setAttribute("aria-expanded", String(open));
+  };
+  const pb=document.getElementById('presets');for(const k in PRESETS){const b=document.createElement('button');b.textContent=k;b.onclick=()=>{applyPreset(k);resetSim()};pb.appendChild(b)}
   const toggle=()=>{if(S.ended)return;running=!running;setRunUI()};
   document.getElementById('btnPlay').onclick=toggle;document.getElementById('btnReset').onclick=resetSim;
   document.getElementById('btnKick').onclick=injectKick;
   document.getElementById('selSpeed').onchange=e=>{speed=+e.target.value};speed=+document.getElementById('selSpeed').value;
   document.getElementById('selWin').onchange=e=>{winSel=e.target.value;dirty=true};
   document.getElementById('inSeed').onchange=resetSim;
-  for(const id of['selGate','selRec','selClock','chkAuto'])document.getElementById(id).onchange=()=>{dirty=true};
+  for(const id of['selGate','selRec','selClock','chkAuto'])document.getElementById(id).onchange=resetSim;
   window.addEventListener('keydown',e=>{if(e.code==='Space'&&!/INPUT|TEXTAREA|SELECT|BUTTON/.test(document.activeElement.tagName)){e.preventDefault();toggle()}});
   window.addEventListener('resize',()=>{dirty=true});
   document.querySelectorAll('#pktSeg button').forEach(b=>b.onclick=()=>{pktSel=b.dataset.s;document.querySelectorAll('#pktSeg button').forEach(x=>x.classList.toggle('on',x===b));updateInspector()});
@@ -689,9 +738,10 @@ function init(){
   cv.addEventListener('pointerup',()=>{drag=null});cv.addEventListener('pointercancel',()=>{drag=null});
   document.getElementById('btnDecode').onclick=decodeHex;
   document.getElementById('btnLoadCur').onclick=()=>{const b=currentPacketBuf();if(b){document.getElementById('hexIn').value=hexOf(b).join(' ');decodeHex()}};
-  document.getElementById('btnSampleIR').onclick=()=>{ // synthetic illustration of the documented pid-5 layout, not output of the IR model
-    const b=packTrack(1042,5,BASE_NS+4200000000n,[1210.4,-3.2,2290.9,49.8,0.1,196.2],[2.5e-3,2.5e-3,4e-3,1.2e-2,18.4,.83],0);
-    document.getElementById('hexIn').value=hexOf(b).join(' ');decodeHex()};
+  // Generated by the same synthetic case as tests/test_render.py.
+  const irExample = '01 00 00 00 05 00 00 00 01 00 2a 36 fe 9c 97 17 74 5f ac 3f b7 66 2d 40 8b 12 1d 3c f0 09 34 bf 10 50 8f 1d e9 60 62 40 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 05 3e 12 91 00 00 39 40 19 f9 75 fd b3 50 e2 3e c4 e6 02 00 00 88 a3 40 3b b8 65 01 8d 14 78 41 37 29 ac 55 f3 8e b7 41 99 31 93 02 8d ef ef 3f 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00';
+  document.getElementById('btnSampleIR').onclick=()=>{
+    document.getElementById('hexIn').value=irExample;decodeHex()};
   document.getElementById('btnBad').onclick=()=>{const b=currentPacketBuf()||packTrack(1,1,BASE_NS,[0,0,10,50,0,250],COV_TRUTH,0);
     const dv=new DataView(b);dv.setUint16(112,2,true);dv.setFloat64(24,NaN,true);document.getElementById('hexIn').value=hexOf(b).join(' ');decodeHex()};
   setRunUI();requestAnimationFrame(frame)}

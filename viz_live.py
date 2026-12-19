@@ -6,12 +6,12 @@ Real-time "tactical radar room" viewer.
 
 Subscribes simultaneously to:
   * tcp://127.0.0.1:5555  -> ground truth (Julia simulator)
-  * tcp://127.0.0.1:5556  -> EKF estimate (C++ tracker)
+  * tcp://127.0.0.1:5556  -> KF estimate (C++ tracker)
   * tcp://127.0.0.1:5557  -> interceptor / fire-control (engagement engine)
   * tcp://127.0.0.1:5558  -> passive IRST detections (IR sensor)
 
 and renders, at ~30 FPS, a dark-themed scene with:
-  - 3D trajectory (truth = neon green, EKF estimate = amber,
+  - 3D trajectory (truth = neon green, KF estimate = amber,
     interceptor = cyan, IRST detections = warm red-orange scatter)
   - 3-sigma uncertainty sphere on the latest estimate
   - IR false-alarm packets rendered with a hollow × so clutter is
@@ -46,33 +46,7 @@ from dataclasses import dataclass
 import numpy as np
 import os
 import matplotlib
-# Force a GUI backend BEFORE importing pyplot. The default in headless venvs
-# is "agg" (non-interactive) which silently produces no window. Try Qt first,
-# then Tk; if neither is available, give a helpful error message.
-#
-# WSL2 quirk: Qt's "xcb" plugin needs libxcb-cursor0 which is often missing.
-# WSLg also exposes a Wayland socket -> prefer wayland there.
-if "WAYLAND_DISPLAY" in os.environ and "QT_QPA_PLATFORM" not in os.environ:
-    os.environ["QT_QPA_PLATFORM"] = "wayland"
-
-def _select_gui_backend():
-    for be in ("QtAgg", "Qt5Agg", "TkAgg"):
-        try:
-            matplotlib.use(be, force=True)
-            return be
-        except Exception:
-            continue
-    return None
-
-_be = _select_gui_backend()
-if _be is None or matplotlib.get_backend().lower() == "agg":
-    raise SystemExit(
-        "[viz_live] No interactive matplotlib backend available.\n"
-        "  Install one of:  pip install PyQt5     (recommended)\n"
-        "                   sudo apt install python3-tk   (system-wide)\n"
-        f"  Current backend: {matplotlib.get_backend()}"
-    )
-
+# Let Matplotlib select an installed GUI backend. Tests can set MPLBACKEND=Agg.
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from matplotlib import animation
@@ -105,19 +79,23 @@ ENDPOINT_IR         = "tcp://127.0.0.1:5558"
 
 @dataclass
 class Sample:
-    t:        float          # seconds since first packet (per stream)
+    ts_ns:    int            # original sample time, retained without rounding
     pos:      np.ndarray     # (3,)
     vel:      np.ndarray     # (3,)
     cov_diag: np.ndarray     # (6,) variances of (px,py,pz,vx,vy,vz)
     flags:    int
 
 
-def _decode(buf: bytes) -> Sample:
+def _decode(buf: bytes, producer: int) -> Sample:
     f = struct.unpack(_PKT_FMT, buf)
+    if f[1] != producer or f[15] != 1 or f[2] == 0:
+        raise ValueError("wrong producer, schema or timestamp")
+    if not np.isfinite(f[3:15]).all() or (producer == PROD_TRACKER and min(f[9:15]) < 0):
+        raise ValueError("invalid telemetry")
     state = np.asarray(f[3:9],  dtype=np.float64)
     covd  = np.asarray(f[9:15], dtype=np.float64)
     return Sample(
-        t=f[2] * 1e-9,
+        ts_ns=f[2],
         pos=state[0:3].copy(),
         vel=state[3:6].copy(),
         cov_diag=covd,
@@ -126,17 +104,21 @@ def _decode(buf: bytes) -> Sample:
 
 
 # --------------------------------------------------------------------------
-#  Background ZMQ subscribers (one thread per stream, lock-free deques)
+#  Background ZMQ subscribers (one thread per stream, bounded deques)
 # --------------------------------------------------------------------------
 class _Stream:
     """Bounded ring of samples populated by a background thread."""
-    def __init__(self, endpoint: str, maxlen: int = 6000):
+    def __init__(self, endpoint: str, producer: int, maxlen: int = 6000):
         self.buf: "deque[Sample]" = deque(maxlen=maxlen)
         self._endpoint = endpoint
+        self.producer = producer
         self._stop = threading.Event()
         self._thr  = threading.Thread(target=self._run, daemon=True)
-        self.t0: float | None = None
-        self.last: Sample | None = None
+        self._lock = threading.Lock()
+
+    def snapshot(self):
+        with self._lock:
+            return list(self.buf)
 
     def start(self):
         self._thr.start()
@@ -160,12 +142,12 @@ class _Stream:
                 break
             if len(msg) != _PKT_SIZE:
                 continue
-            s = _decode(msg)
-            if self.t0 is None:
-                self.t0 = s.t
-            s = Sample(s.t - self.t0, s.pos, s.vel, s.cov_diag, s.flags)
-            self.buf.append(s)
-            self.last = s
+            try:
+                s = _decode(msg, self.producer)
+            except ValueError:
+                continue
+            with self._lock:
+                self.buf.append(s)
         sock.close(0)
 
 
@@ -206,14 +188,15 @@ def _setup_style():
 # --------------------------------------------------------------------------
 class LiveViewer:
     def __init__(self, history_s: float = 30.0, fps: int = 30):
+        self.origin_ns = None
         self.history_s = history_s
         self.fps       = fps
 
-        self.truth = _Stream(ENDPOINT_TRUTH)
-        self.est   = _Stream(ENDPOINT_ESTIMATE)
-        self.intc  = _Stream(ENDPOINT_ENGAGEMENT)
+        self.truth = _Stream(ENDPOINT_TRUTH, PROD_SIM)
+        self.est   = _Stream(ENDPOINT_ESTIMATE, PROD_TRACKER)
+        self.intc  = _Stream(ENDPOINT_ENGAGEMENT, PROD_INTERCEPTOR)
         # IR stream: gracefully silent when nothing publishes on :5558
-        self.ir    = _Stream(ENDPOINT_IR, maxlen=2000)
+        self.ir    = _Stream(ENDPOINT_IR, PROD_IR_SENSOR, maxlen=2000)
 
         _setup_style()
         self.fig = plt.figure(figsize=(13, 7.5), num="AEGIS-LINK :: live")
@@ -232,7 +215,7 @@ class LiveViewer:
         self.ax_d2   = self.fig.add_subplot(gs[1, 1:])
         self.ax_alt  = self.fig.add_subplot(gs[2, 1:])
         for ax, ylabel in [(self.ax_err, "|err| [m]"),
-                           (self.ax_d2,  r"$d^2$ (Mahalanobis)"),
+                           (self.ax_d2,  "position score"),
                            (self.ax_alt, "altitude [m]")]:
             ax.set_facecolor("#000a0a")
             ax.grid(True, alpha=0.4)
@@ -240,10 +223,6 @@ class LiveViewer:
             ax.tick_params(labelsize=8)
         self.ax_d2.set_yscale("log")
         self.ax_alt.set_xlabel("t [s]")
-
-        # threshold lines on d^2 panel
-        self.ax_d2.axhline(16.81, color=ALERT_COLOR, ls="--", lw=0.8, alpha=0.7)
-        self.ax_d2.axhline(22.46, color=ALERT_COLOR, ls=":",  lw=0.8, alpha=0.7)
 
         # HUD text (top-left of 3D)
         self.hud = self.fig.text(
@@ -257,27 +236,25 @@ class LiveViewer:
         self._truth_line, = self.ax3d.plot([], [], [], color=TRUTH_COLOR,
                                            lw=1.4, label="truth")
         self._est_line,   = self.ax3d.plot([], [], [], color=ESTIMATE_COLOR,
-                                           lw=1.0, alpha=0.95, label="EKF")
+                                           lw=1.0, alpha=0.95, label="KF")
         self._intc_line,  = self.ax3d.plot([], [], [], color=INTERCEPTOR_COLOR,
                                            lw=1.2, alpha=0.95, label="interceptor")
-        self._los_line,   = self.ax3d.plot([], [], [], color=LOS_COLOR,
-                                           lw=0.7, ls=":", alpha=0.6)
         self._truth_head  = self.ax3d.scatter([], [], [], c=TRUTH_COLOR, s=35)
         self._est_head    = self.ax3d.scatter([], [], [], c=ESTIMATE_COLOR, s=18)
         self._intc_head   = self.ax3d.scatter([], [], [], c=INTERCEPTOR_COLOR, s=30,
                                               marker="^")
         self._sigma_surf  = None  # rebuilt each frame
 
-        # IRST detection scatter — bearing-only noisy point cloud.
+        # IRST detection scatter — independent synthetic position proxies.
         # True detections: filled circles; false alarms (FLAG_TEST): hollow ×.
         # Bounded ring (maxlen=2000 on the _Stream); here we keep only the
         # last _IR_TRAIL points to avoid scene crowding.
         self._IR_TRAIL = 300
         self._ir_pts_true = self.ax3d.scatter(
             [], [], [], c=IR_COLOR, s=8, alpha=0.75, marker="o",
-            label="IRST det.")
+            label="IR (separate)")
         self._ir_pts_fa   = self.ax3d.scatter(
-            [], [], [], facecolors="none", edgecolors=IR_COLOR,
+            [], [], [], color=IR_COLOR,
             s=18, alpha=0.5, marker="x",
             label="IRST FA")
 
@@ -334,44 +311,40 @@ class LiveViewer:
 
     # ------------------------------------------------------------------
     def _redraw(self, _frame):
+        truth, est = self.truth.snapshot(), self.est.snapshot()
+        intc, ir = self.intc.snapshot(), self.ir.snapshot()
+        est_last = est[-1] if est else None
+        intc_last = intc[-1] if intc else None
+        self.alert_box.set_text("")
         # ---- 3D scene ----
-        if self.truth.buf:
-            tp = np.array([s.pos for s in self.truth.buf])
+        if truth:
+            tp = np.array([s.pos for s in truth])
             self._truth_line.set_data_3d(tp[:, 0], tp[:, 1], tp[:, 2])
             self._truth_head._offsets3d = ([tp[-1, 0]], [tp[-1, 1]], [tp[-1, 2]])
         else:
             tp = np.empty((0, 3))
 
-        if self.est.buf:
-            ep = np.array([s.pos for s in self.est.buf])
+        if est:
+            ep = np.array([s.pos for s in est])
             self._est_line.set_data_3d(ep[:, 0], ep[:, 1], ep[:, 2])
             self._est_head._offsets3d = ([ep[-1, 0]], [ep[-1, 1]], [ep[-1, 2]])
         else:
             ep = np.empty((0, 3))
 
-        if self.intc.buf:
-            ip = np.array([s.pos for s in self.intc.buf])
+        if intc:
+            ip = np.array([s.pos for s in intc])
             self._intc_line.set_data_3d(ip[:, 0], ip[:, 1], ip[:, 2])
             self._intc_head._offsets3d = ([ip[-1, 0]], [ip[-1, 1]], [ip[-1, 2]])
-            # LOS line from current interceptor pos to current EKF estimate.
-            if self.est.last is not None:
-                self._los_line.set_data_3d(
-                    [ip[-1, 0], self.est.last.pos[0]],
-                    [ip[-1, 1], self.est.last.pos[1]],
-                    [ip[-1, 2], self.est.last.pos[2]])
-            else:
-                self._los_line.set_data_3d([], [], [])
         else:
             ip = np.empty((0, 3))
-            self._los_line.set_data_3d([], [], [])
 
         # ---- IRST detections (scatter of points, bounded trailing window) ----
         # IR packets arrive when the IRST process is running; gracefully absent
         # otherwise.  True detections = filled dot; false alarms = hollow ×.
         ir_true_pts = np.empty((0, 3))
         ir_fa_pts   = np.empty((0, 3))
-        if self.ir.buf:
-            ir_all = list(self.ir.buf)[-self._IR_TRAIL:]
+        if ir:
+            ir_all = ir[-self._IR_TRAIL:]
             true_pos = [s.pos for s in ir_all if not (s.flags & FLAG_TEST)]
             fa_pos   = [s.pos for s in ir_all if      s.flags & FLAG_TEST]
             if true_pos:
@@ -401,59 +374,45 @@ class LiveViewer:
             except Exception:
                 pass
             self._sigma_surf = None
-        if self.est.last is not None:
-            sig_xyz = np.sqrt(self.est.last.cov_diag[0:3])
-            sx, sy, sz, r = self._build_sigma_sphere(self.est.last.pos, sig_xyz)
+        if est_last is not None:
+            sig_xyz = np.sqrt(est_last.cov_diag[0:3])
+            sx, sy, sz, r = self._build_sigma_sphere(est_last.pos, sig_xyz)
             self._sigma_surf = self.ax3d.plot_surface(
                 sx, sy, sz, color=ESTIMATE_COLOR, alpha=0.10,
                 linewidth=0, antialiased=False, shade=False)
 
-        # ---- right panels: pair samples by closest timestamp ----
-        if self.truth.buf and self.est.buf:
-            tt = np.array([s.t for s in self.truth.buf])
-            tp = np.array([s.pos for s in self.truth.buf])
-            te = np.array([s.t for s in self.est.buf])
-            ep = np.array([s.pos for s in self.est.buf])
-            cv = np.array([s.cov_diag[0:3] for s in self.est.buf])
-
-            # interpolate truth at estimate timestamps
-            tx = np.interp(te, tt, tp[:, 0])
-            ty = np.interp(te, tt, tp[:, 1])
-            tz = np.interp(te, tt, tp[:, 2])
-            err = np.sqrt((ep[:, 0]-tx)**2 + (ep[:, 1]-ty)**2 + (ep[:, 2]-tz)**2)
-
-            # quick d^2 using only positional cov diag + R=0.05
-            R_pos = 0.05**2
-            S_inv_diag = 1.0 / (cv + R_pos)
-            d2 = ((ep[:, 0]-tx)**2 * S_inv_diag[:, 0]
-                + (ep[:, 1]-ty)**2 * S_inv_diag[:, 1]
-                + (ep[:, 2]-tz)**2 * S_inv_diag[:, 2])
-
-            # window
-            t_now = te[-1]
-            mask  = te >= (t_now - self.history_s)
-            self._err_line.set_data(te[mask], err[mask])
-            self._d2_line.set_data(te[mask],  np.maximum(d2[mask], 1e-3))
-            self._alt_line_t.set_data(tt[tt >= t_now - self.history_s],
-                                      tp[tt >= t_now - self.history_s, 2])
-            self._alt_line_e.set_data(te[mask], ep[mask, 2])
-
+        # Pair exact integer timestamps before converting to display seconds.
+        ref = {row.ts_ns: row for row in truth}
+        pairs = [(ref[row.ts_ns], row) for row in est if row.ts_ns in ref]
+        if pairs:
+            if self.origin_ns is None:
+                self.origin_ns = pairs[0][0].ts_ns
+            t_now = (pairs[-1][0].ts_ns - self.origin_ns) / 1e9
+            window = [(a, b) for a, b in pairs
+                      if pairs[-1][0].ts_ns - a.ts_ns <= self.history_s * 1e9]
+            t = np.array([(a.ts_ns - self.origin_ns) / 1e9 for a, b in window])
+            x = np.array([a.pos for a, b in window])
+            y = np.array([b.pos for a, b in window])
+            cov = np.array([b.cov_diag[:3] for a, b in window])
+            err = np.linalg.norm(y - x, axis=1)
+            score = np.sum((y-x)**2 / (cov + 0.05**2), axis=1)
+            self._err_line.set_data(t, err)
+            self._d2_line.set_data(t, np.maximum(score, 1e-3))
+            self._alt_line_t.set_data(t, x[:, 2])
+            self._alt_line_e.set_data(t, y[:, 2])
             for ax in (self.ax_err, self.ax_d2, self.ax_alt):
                 ax.set_xlim(max(0.0, t_now - self.history_s), t_now + 0.5)
-                ax.relim(); ax.autoscale_view(scalex=False, scaley=True)
+                ax.relim()
+                ax.autoscale_view(scalex=False, scaley=True)
 
-        # ---- HUD ----
-        if self.est.last is not None and self.truth.last is not None:
-            spd = float(np.linalg.norm(self.est.last.vel))
-            err_now = float(np.linalg.norm(self.est.last.pos - self.truth.last.pos))
-            sigma_pos = float(np.sqrt(np.sum(self.est.last.cov_diag[0:3])))
-            n_t = len(self.truth.buf)
-            n_e = len(self.est.buf)
-
-            # Determine fire-control state from interceptor stream.
-            fc_state = "SEARCHING"
+            est_last = pairs[-1][1]
+            spd = float(np.linalg.norm(est_last.vel))
+            err_now = err[-1]
+            sigma_pos = float(np.sqrt(np.sum(est_last.cov_diag[0:3])))
+            n_t, n_e = len(truth), len(est)
+            fc_state = "—"
             fc_color = TEXT_COLOR
-            i_flags  = self.intc.last.flags if self.intc.last is not None else 0
+            i_flags = intc_last.flags if intc_last is not None else 0
             if i_flags & FLAG_KILL:
                 fc_state, fc_color = "** KILL **",   KILL_COLOR
             elif i_flags & FLAG_MISS:
@@ -462,15 +421,15 @@ class LiveViewer:
                 fc_state, fc_color = "ENGAGED",      INTERCEPTOR_COLOR
             elif i_flags & FLAG_LOCKED:
                 fc_state, fc_color = "LOCKED",       LOCK_COLOR
-            elif self.est.last.flags & FLAG_LOCKED:
+            elif est_last.flags & FLAG_LOCKED:
                 fc_state, fc_color = "LOCKED",       LOCK_COLOR
 
             hud_extra = ""
-            if self.intc.last is not None and (i_flags & FLAG_ENGAGED):
+            if intc_last is not None and (i_flags & FLAG_ENGAGED):
                 # cov_diag[0]=tgo, cov_diag[1]=pred_miss, cov_diag[2]=range
-                tgo  = float(self.intc.last.cov_diag[0])
-                pmis = float(self.intc.last.cov_diag[1])
-                rng  = float(self.intc.last.cov_diag[2])
+                tgo  = float(intc_last.cov_diag[0])
+                pmis = float(intc_last.cov_diag[1])
+                rng  = float(intc_last.cov_diag[2])
                 hud_extra = (f"   rng {rng:6.1f} m   "
                              f"t_go {tgo:5.2f} s   "
                              f"pred_miss {pmis:5.2f} m")
@@ -482,8 +441,8 @@ class LiveViewer:
                 f"sigma_p {sigma_pos*1000:7.1f} mm{hud_extra}")
 
             banner_parts = []
-            if self.est.last.flags & FLAG_MANEUVER:
-                banner_parts.append("** MANEUVER DETECTED **")
+            if est_last.flags & FLAG_MANEUVER:
+                banner_parts.append("** SAMPLE REJECTED **")
             banner_parts.append(f"FC: {fc_state}")
             self.alert_box.set_text("   ".join(banner_parts))
             self.alert_box.set_color(fc_color
@@ -491,13 +450,15 @@ class LiveViewer:
                                      or "LOCKED" in fc_state or "ENGAGED" in fc_state
                                      else ALERT_COLOR)
         else:
-            self.hud.set_text("AEGIS-LINK / TACTICAL  ::  awaiting telemetry...")
+            for line in (self._err_line, self._d2_line, self._alt_line_t, self._alt_line_e):
+                line.set_data([], [])
+            self.hud.set_text("Waiting for matching simulation timestamps · error unavailable")
 
         # ---- IRST readout on the alert box (appended) ----
-        # Show: total detections, latest SNR / tau (from cov_diag[4]/[5]),
+        # Show: buffered detections, latest SNR / tau (from cov_diag[4]/[5]),
         # and false-alarm count.  Absent when :5558 is silent.
-        if self.ir.buf:
-            ir_all_now = list(self.ir.buf)
+        if ir:
+            ir_all_now = ir
             n_ir_total = len(ir_all_now)
             n_ir_fa    = sum(1 for s in ir_all_now if s.flags & FLAG_TEST)
             n_ir_true  = n_ir_total - n_ir_fa
@@ -508,10 +469,10 @@ class LiveViewer:
             if last_true is not None:
                 ir_snr = float(last_true.cov_diag[4])
                 ir_tau = float(last_true.cov_diag[5])
-                ir_hud = (f"   IRST det={n_ir_true}  FA={n_ir_fa}"
+                ir_hud = (f"   IR buffer det={n_ir_true}  FA={n_ir_fa}"
                           f"  SNR={ir_snr:.1f}  τ={ir_tau:.3f}")
             else:
-                ir_hud = f"   IRST det={n_ir_true}  FA={n_ir_fa}"
+                ir_hud = f"   IR buffer det={n_ir_true}  FA={n_ir_fa}"
             # Append to existing alert box (keep fire-control line intact).
             prev = self.alert_box.get_text()
             self.alert_box.set_text(prev + ir_hud if prev else ir_hud.strip())
@@ -543,6 +504,8 @@ class LiveViewer:
 
 
 def main():
+    if matplotlib.get_backend().lower() == "agg":
+        raise SystemExit("A graphical session and Tk or Qt are required for the live viewer.")
     print("AEGIS-LINK live viewer")
     print(f"  truth      <- {ENDPOINT_TRUTH}")
     print(f"  estimate   <- {ENDPOINT_ESTIMATE}")

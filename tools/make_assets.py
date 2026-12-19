@@ -3,8 +3,9 @@ optionally engagement.csv).
 
 Usage
 -----
-    python tools/make_assets.py                       # auto-detect both CSVs
+    python tools/make_assets.py                       # event-time series only
     python tools/make_assets.py --no-engagement       # EKF-only assets
+    # Legacy data with verified aligned timestamps only
     python tools/make_assets.py --run path/to/run.csv \
         --engagement path/to/engagement.csv --out-dir docs/img
 
@@ -231,7 +232,7 @@ def make_hero(df: pd.DataFrame, eng: pd.DataFrame | None,
     ax_d2.set_ylabel(r"$d^2$", color=TEXT_COLOR)
     ax_d2.tick_params(colors=TEXT_COLOR)
     ax_d2.grid(alpha=0.3, color=GRID_COLOR)
-    ax_d2.set_title(r"Mahalanobis $d^2$ + $\chi^2_{0.99}$ gate",
+    ax_d2.set_title(r"Residual score and reference threshold",
                     color=TEXT_COLOR, fontsize=10)
 
     fig.savefig(out_path, dpi=110, facecolor=BG_COLOR)
@@ -425,9 +426,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--run", default="run.csv",
                     help="Path to run.csv (ai_orchestrator output). "
                          "Default: ./run.csv")
-    ap.add_argument("--engagement", default="engagement.csv",
+    ap.add_argument("--engagement", default=None,
                     help="Path to engagement.csv (engagement_engine output). "
-                         "Default: ./engagement.csv")
+                         "Only for legacy inputs on the same time base.")
     ap.add_argument("--out-dir", default="docs/img",
                     help="Directory where hero.png and demo.gif are written. "
                          "Default: docs/img")
@@ -441,7 +442,23 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     os.makedirs(args.out_dir, exist_ok=True)
 
-    df = pd.read_csv(args.run)
+    from pathlib import Path
+    if __package__:
+        from .reporting import read_run
+    else:
+        from reporting import read_run
+    directory = Path(args.run).resolve().parent
+    if (directory/"run_status.json").exists() and Path(args.run).name == "run.csv":
+        if args.engagement and not args.no_engagement:
+            raise ValueError("Host and event timestamps cannot share a replay axis")
+        data, _ = read_run(directory)
+        df = pd.DataFrame(data["run.csv"])
+    else:
+        df = pd.read_csv(args.run)
+        if df.empty or not np.isfinite(df.select_dtypes("number")).all().all():
+            raise ValueError("Empty or invalid data")
+    if len(df) < 2 or not (np.diff(df.ts_ns) > 0).all():
+        raise ValueError("Expected increasing timestamps")
     df["t_s"] = (df.ts_ns - df.ts_ns.iloc[0]) * 1e-9
     for c in ["x", "y", "z"]:
         df[f"err_{c}"] = df[f"p{c}"] - df[f"e{c}"]
@@ -449,7 +466,7 @@ def main(argv: list[str] | None = None) -> int:
         df[["err_x", "err_y", "err_z"]].values, axis=1)
 
     eng = None if args.no_engagement else _load_engagement(args.engagement)
-    if eng is None and not args.no_engagement:
+    if eng is None and args.engagement and not args.no_engagement:
         print(f"[assets] no usable {args.engagement}; "
               "producing EKF-only assets.", file=sys.stderr)
 

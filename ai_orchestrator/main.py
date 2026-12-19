@@ -2,56 +2,19 @@
 AEGIS-LINK :: ai_orchestrator/main.py
 =====================================
 
-Real-time anomaly / manoeuvre detector **and fire-control lock manager**.
+Diagnostic logger for the synthetic demo. Truth and estimates carry the
+same event timestamp and distinct sequence counters. Only exact pairs enter
+the CSV. The two bounded FIFOs allow either stream to arrive first.
 
-Subscribes to:
-  * tcp://127.0.0.1:5555  -> ground truth from the Julia simulator
-  * tcp://127.0.0.1:5556  -> EKF estimate from the C++ tracker
-
-For each (estimate, truth) pair (matched by `packet_id` is *not* possible
-because they are independent streams; we instead match on the
-producer-side TAI timestamp using a small bounded-latency buffer) we
-compute the **squared Mahalanobis distance**
-
-    d^2 = (z - x_hat)^T  S^{-1}  (z - x_hat)
-
-where:
-  z      -- observed state (truth)               (R^6)
-  x_hat  -- predicted/estimated state (tracker)  (R^6)
-  S      -- innovation covariance, here approximated by the diagonal
-            covariance carried in the estimate packet plus a fixed
-            sensor R (sub-pixel-class metrology heritage).
-
-A target is flagged as MANEUVERING when d^2 exceeds the chi-square
-99% gate for k=6 degrees of freedom (~16.81). A short consecutive
-streak filter (default = 3) suppresses single-frame outliers.
-
-Fire-control lock state machine
--------------------------------
-
-On top of the anomaly detector, the orchestrator runs a small lock FSM:
-
-    SEARCH ──(trk in gate, sigma_p < LOCK_SIGMA_M for LOCK_STREAK frames)──▶ TRACKING
-    TRACKING ──(same criteria continue to hold for LOCK_HOLD frames)──────▶ LOCKED
-
-A `LOCKED` state raises `AEGIS_FLAG_LOCKED` on the orchestrator's CSV
-output and on stderr; the downstream `engagement_engine` watches for
-that transition on the same EKF stream and decides whether to launch
-an interceptor. Lock is dropped (back to SEARCH) on any of:
-  * MAX_OUT_OF_GATE consecutive out-of-gate frames,
-  * sigma_p doubling above the lock threshold,
-  * a 200 ms gap in incoming estimates.
-
-The script also writes one line per fused sample to stdout in CSV
-form for offline analysis (pandas, matplotlib, etc.).
+The six-component score uses the residual against simulated truth and the
+diagonal of P plus R. The thresholds are heuristics. The CSV lock state is
+local to this logger. It does not publish commands or set any packet flags.
 """
 from __future__ import annotations
 
-import ctypes
 import signal
 import struct
 import sys
-import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Deque, Optional
@@ -117,9 +80,6 @@ CHI2_99_DOF6  = 16.812
 CHI2_999_DOF6 = 22.458
 STREAK_FOR_ALERT = 3
 
-# Maximum age of a buffered truth packet before we give up matching it.
-MAX_MATCH_LAG_NS = 50_000_000  # 50 ms
-
 # ---------------------------------------------------------------------------
 #  Fire-control lock state machine
 # ---------------------------------------------------------------------------
@@ -172,6 +132,8 @@ def run(sim_addr: str = "tcp://127.0.0.1:5555",
     poller.register(sub_est,   zmq.POLLIN)
 
     truth_buf: Deque[TrackPacket] = deque(maxlen=512)
+    estimates: Deque[TrackPacket] = deque(maxlen=512)
+    n_truth = n_est = 0
     streak = 0
     n_total = n_alert = 0
 
@@ -199,17 +161,20 @@ def run(sim_addr: str = "tcp://127.0.0.1:5555",
                 pkt = TrackPacket.unpack(sub_truth.recv(zmq.NOBLOCK))
                 if pkt.schema_version == SCHEMA_V and pkt.producer_id == PRODUCER_SIM:
                     truth_buf.append(pkt)
+                    n_truth += 1
             except (zmq.Again, ValueError):
                 pass
 
         if sub_est in events:
             try:
-                est = TrackPacket.unpack(sub_est.recv(zmq.NOBLOCK))
+                pkt = TrackPacket.unpack(sub_est.recv(zmq.NOBLOCK))
+                if pkt.schema_version == SCHEMA_V and pkt.producer_id == PRODUCER_TRACKER:
+                    estimates.append(pkt)
+                    n_est += 1
             except (zmq.Again, ValueError):
-                continue
-            if est.schema_version != SCHEMA_V or est.producer_id != PRODUCER_TRACKER:
-                continue
+                pass
 
+        for truth, est in paired_samples(truth_buf, estimates):
             # Drop lock on a long gap in incoming estimates (>200 ms).
             if last_est_ns is not None and \
                (int(est.timestamp_ns) - last_est_ns) > 200_000_000:
@@ -221,12 +186,7 @@ def run(sim_addr: str = "tcp://127.0.0.1:5555",
                 out_of_gate = 0
             last_est_ns = int(est.timestamp_ns)
 
-            # Match: nearest-in-time truth packet, bounded by MAX_MATCH_LAG_NS.
-            truth = _match(est, truth_buf)
-            if truth is None:
-                continue
-
-            # Innovation covariance ~ P_diag (estimate) + R (sensor).
+            # Descriptive residual score, not a sensor innovation statistic.
             S_diag = est.cov_diag + R_DIAG
             delta  = truth.state - est.state
             d2     = mahalanobis_sq(delta, S_diag)
@@ -278,24 +238,20 @@ def run(sim_addr: str = "tcp://127.0.0.1:5555",
                       file=sys.stderr, flush=True)
 
     print(f"[orch] done. samples={n_total} alerts={n_alert} "
+          f"unpaired_truth={n_truth - n_total} unpaired_est={n_est - n_total} "
           f"final_lock={_LOCK_NAME[lock_state]}", file=sys.stderr)
 
 
-def _match(est: TrackPacket,
-           truth_buf: Deque[TrackPacket]) -> Optional[TrackPacket]:
-    """Pop the closest-in-time truth packet within MAX_MATCH_LAG_NS."""
-    best: Optional[TrackPacket] = None
-    best_dt = MAX_MATCH_LAG_NS
-    for t in truth_buf:
-        dt = abs(int(t.timestamp_ns) - int(est.timestamp_ns))
-        if dt < best_dt:
-            best_dt = dt
-            best    = t
-    # Drop stale truth packets to keep the buffer bounded.
-    while truth_buf and (int(est.timestamp_ns) - int(truth_buf[0].timestamp_ns)
-                         > MAX_MATCH_LAG_NS):
-        truth_buf.popleft()
-    return best
+def paired_samples(truth, estimates):
+    """Merge two ordered streams in place. Keep unmatched tails for the next poll."""
+    while truth and estimates:
+        a, b = truth[0].timestamp_ns, estimates[0].timestamp_ns
+        if a < b:
+            truth.popleft()
+        elif a > b:
+            estimates.popleft()
+        else:
+            yield truth.popleft(), estimates.popleft()
 
 
 if __name__ == "__main__":

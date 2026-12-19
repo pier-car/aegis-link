@@ -5,7 +5,7 @@ AEGIS-LINK :: ir_sensor/main.py
 Infrared Search and Track (IRST) sensor — standalone process.
 
 Subscribes to  tcp://127.0.0.1:5555  (Julia truth stream, producer_id=1)
-Publishes      tcp://*:5558          (IRPacket, 128-byte TrackPacket layout,
+Publishes      tcp://127.0.0.1:5558          (IRPacket, 128-byte TrackPacket layout,
                                       producer_id=5 = AEGIS_PRODUCER_IR_SENSOR)
 
 Optional CSV logging
@@ -16,50 +16,14 @@ The CSV header is:
   ts_ns, is_false_alarm, px, py, pz, vx, vy, vz,
   var_x, var_y, var_z, var_vel, snr, tau
 
-Sensor model
-------------
-Passive staring FPA in the MWIR band (3–5 μm), boresighted on the
-surveillance hemisphere from a fixed ground site.
-
-Sub-models
-~~~~~~~~~~
-1.  Radiometric target signature — aerodynamic skin-heating + base emitter
-
-        I(v) = I₀ · (1 + κ · (|v| / v_ref)²)
-
-    Aerodynamic heating scales roughly as |v|² (kinetic energy flux
-    converted to surface temperature rise via Stefan–Boltzmann).  I₀ is
-    the base MWIR radiant intensity of the target (~200 W/sr for a
-    fast-moving small object).
-
-2.  Atmospheric transmission — Beer–Lambert in the MWIR clear-air window
-
-        τ(R) = exp(−α · R)
-
-    α ≈ 2 × 10⁻⁵ m⁻¹ (≈ 0.02 dB/km) for a standard clear-air model;
-    increases to ~5 × 10⁻⁵ m⁻¹ in moderate haze.
-
-3.  SNR at the detector
-
-        SNR = (I · τ / R²) / NEI
-
-    where NEI is the noise-equivalent irradiance at the aperture [W/m²].
-    I · τ / R² gives the signal irradiance; dividing by NEI converts to
-    linear SNR.
-
-4.  Detection probability — logistic (Albersheim / Swerling-1 approximation)
-
-        P_D = σ(k · (SNR − SNR_thresh))
-
-    SNR_thresh = 4 gives P_D ≈ 0.5 at threshold, rising steeply to 1.
-
-5.  Angular noise — Cramér–Rao bound for focal-plane centroid estimation
-
-        σ_θ = IFOV / (√2 · SNR),   clipped to [σ_min, σ_max]
-
-    This captures the SNR-limited resolution limit of sub-pixel centroiding.
-
-6.  False alarms — Poisson background clutter at rate λ_fa per frame.
+Model scope
+-----------
+This synthetic branch reads simulated truth and logs passive infrared
+observations independently. It uses a speed-dependent intensity proxy,
+exponential attenuation, a logistic detection curve and bounded angular
+noise. These are illustrative assumptions without instrument calibration.
+A noisy range is drawn from the true distance for 3D visualization.
+Clutter is one Bernoulli draw per input frame.
 
 Wire-format semantics (TrackPacket 128-byte layout)
 ----------------------------------------------------
@@ -143,7 +107,7 @@ AERO_HEAT_K       = 0.80          # aerodynamic heating scale coefficient
 V_AERO_REF_M_S    = 300.0         # reference speed for heating model       [m/s]
 
 # MWIR clear-air atmospheric extinction (Beer–Lambert).
-ATMO_ALPHA_PER_M  = 2.0e-5        # ≈ 0.02 dB/km                           [1/m]
+ATMO_ALPHA_PER_M  = 2.0e-5        # exponential attenuation coefficient [1/m]
 
 # System noise-equivalent irradiance at the aperture plane.
 # NEI includes detector NETD, optics throughput, and integration time.
@@ -155,7 +119,7 @@ SNR_DETECT_THRESH = 4.0           # SNR at which P_D = 50 %
 SNR_LOGISTIC_K    = 1.50          # logistic curve steepness
 
 # False alarm rate.
-P_FA_PER_FRAME    = 5.0e-7        # Poisson clutter false-alarm rate per frame
+P_FA_PER_FRAME    = 5.0e-7        # Bernoulli clutter probability per frame
 
 # Angular noise bounds.
 SIGMA_ANGLE_MIN_RAD = 0.02e-3     # 0.02 mrad — diffraction / centroid floor
@@ -242,7 +206,7 @@ def pack_ir_packet(pkt_id: int, ts_ns: int,
 def target_radiant_intensity(speed_m_s: float) -> float:
     """MWIR radiant intensity of the target [W/sr].
 
-    Aerodynamic skin heating contribution scales as |v|²:
+    Assumed speed dependence in this illustration:
 
         I(v) = I₀ · (1 + κ · (|v| / v_ref)²)
     """
@@ -279,7 +243,7 @@ def compute_snr(intensity_w_sr: float, tau: float, range_m: float) -> float:
 
 
 def detection_probability(snr: float) -> float:
-    """P_D via logistic approximation (Albersheim / Swerling-1).
+    """P_D from an illustrative logistic curve.
 
     P_D = 1 / (1 + exp(−k · (SNR − SNR_thresh)))
 
@@ -293,7 +257,7 @@ def detection_probability(snr: float) -> float:
 
 
 def angular_noise_sigma(snr: float) -> float:
-    """1-σ angular measurement noise [rad], Cramér–Rao bound.
+    """1-σ angular measurement noise [rad], illustrative scale.
 
         σ_θ = IFOV / (√2 · SNR)
 
@@ -366,8 +330,8 @@ class IRSTSensor:
         el_meas   = el_true + self._rng.normal(0.0, sigma_a)
 
         # --- Range estimate (passive sensor — no active ranging) ---
-        # Fractional uncertainty decreases once the track is established,
-        # modelling accumulated kinematic observability from track history.
+        # Synthetic range proxy drawn around known truth. The two fixed
+        # noise levels do not implement a passive range estimator.
         frac = (SIGMA_RANGE_FRAC_TRACK
                 if self._det_count >= TRACK_ESTABLISHED_N
                 else SIGMA_RANGE_FRAC_INIT)
@@ -416,7 +380,7 @@ class IRSTSensor:
         pos_var = np.diag(cov_pos_3x3)    # shape (3,)
 
         # Velocity variance — combine range-rate and cross-range-rate contributions.
-        # This is an upper bound from the position noise propagated over one dt step.
+        # Descriptive single-step proxy, not a calibrated velocity covariance.
         # Use prev_ts_for_dt (the pre-update snapshot) so the interval is correct;
         # at this point self._prev_ts_ns already holds the current timestamp.
         if prev_ts_for_dt is not None:
@@ -442,7 +406,7 @@ class IRSTSensor:
     def generate_false_alarm(
         self, ts_ns: int
     ) -> Optional[Tuple[np.ndarray, np.ndarray, int]]:
-        """Stochastic false alarm from background clutter (Poisson).
+        """Stochastic false alarm from background clutter (Bernoulli).
 
         Returns (state6, cov6, FLAG_TEST) or None if no false alarm this frame.
         """
@@ -480,7 +444,7 @@ class IRSTSensor:
 
 def run(
     sub_addr: str   = "tcp://127.0.0.1:5555",
-    pub_addr: str   = "tcp://*:5558",
+    pub_addr: str   = "tcp://127.0.0.1:5558",
     sensor_x: float = 0.0,
     sensor_y: float = 0.0,
     sensor_z: float = 0.0,
@@ -642,7 +606,7 @@ if __name__ == "__main__":
         help="ZeroMQ address to subscribe for truth stream (default: %(default)s)",
     )
     ap.add_argument(
-        "--pub", default="tcp://*:5558",
+        "--pub", default="tcp://127.0.0.1:5558",
         help="ZeroMQ address to publish IRPacket stream (default: %(default)s)",
     )
     ap.add_argument(

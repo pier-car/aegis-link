@@ -1,0 +1,11 @@
+# Local telemetry and offline analysis (Python 3.11+)
+numpy>=1.26,<3
+PyYAML>=6,<7
+pyzmq>=25,<28
+matplotlib>=3.8,<4
+pandas>=2.2,<4
+Pillow>=10
+jupyterlab>=4,<5
+ipykernel>=6,<8
+plotly>=5.22,<7
+nbformat>=5.10,<6

@@ -211,7 +211,7 @@ _DEFAULT_CONFIG = {
     "network": {
         "truth_endpoint":    "tcp://127.0.0.1:5555",
         "estimate_endpoint": "tcp://127.0.0.1:5556",
-        "publish_endpoint":  "tcp://*:5557",
+        "publish_endpoint":  "tcp://127.0.0.1:5557",
     },
 }
 
@@ -231,13 +231,9 @@ def load_config(path: Optional[str]) -> dict:
         return _DEFAULT_CONFIG
     p = Path(path)
     if not p.is_file():
-        print(f"[engage] config {path} not found, using defaults",
-              file=sys.stderr)
-        return _DEFAULT_CONFIG
+        raise FileNotFoundError(f"Missing simulation config: {path}")
     if yaml is None:
-        print(f"[engage] PyYAML not installed; ignoring {path}, using defaults",
-              file=sys.stderr)
-        return _DEFAULT_CONFIG
+        raise RuntimeError("Install PyYAML before running the demo")
     with p.open("r", encoding="utf-8") as fh:
         user = yaml.safe_load(fh) or {}
     return _deep_merge(_DEFAULT_CONFIG, user)
@@ -378,7 +374,7 @@ _ENG_NAME = {
 @dataclass
 class EngagementResult:
     """Summary of a single engagement; one row per Monte-Carlo sample."""
-    outcome:        str               # "KILL" | "MISS" | "NO_LOCK"
+    outcome:        str               # "KILL" | "MISS" | "NO_LOCK" | "INCOMPLETE"
     cpa_m:          float             # closest point of approach achieved [m]
     time_to_kill_s: float             # wall-time from ENGAGED to terminal [s]
     flight_time_s:  float             # interceptor airborne time [s]
@@ -644,7 +640,7 @@ class EngagementEngine:
                 )
 
             if deadline is not None and now >= deadline:
-                outcome = "MISS" if state == ENG_ENGAGED else "NO_LOCK"
+                outcome = "INCOMPLETE" if state == ENG_ENGAGED else "NO_LOCK"
                 fuel_used = 1.0 - (intercept.fuel_fraction if intercept else 1.0)
                 return EngagementResult(
                     outcome=outcome,
@@ -658,7 +654,7 @@ class EngagementEngine:
                 )
 
         # Loop exited via signal.
-        outcome = _ENG_NAME[state] if state in (ENG_KILL, ENG_MISS) else "NO_LOCK"
+        outcome = _ENG_NAME[state] if state in (ENG_KILL, ENG_MISS) else "INCOMPLETE"
         fuel_used = 1.0 - (intercept.fuel_fraction if intercept else 1.0)
         return EngagementResult(
             outcome=outcome,

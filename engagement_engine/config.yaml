@@ -51,4 +51,4 @@ network:
   truth_endpoint:    "tcp://127.0.0.1:5555"
   estimate_endpoint: "tcp://127.0.0.1:5556"
   # Outbound: engagement telemetry.
-  publish_endpoint:  "tcp://*:5557"
+  publish_endpoint:  "tcp://127.0.0.1:5557"
