@@ -52,7 +52,7 @@ input[type=range]{width:100%;accent-color:var(--acc);margin:2px 0}
 @media(max-width:1200px){.grid2{grid-template-columns:1fr}}
 .chead{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
 .chead .ro{font:11.5px var(--mono);color:var(--mut)}
-canvas{width:100%;display:block;background:#0e141b;border-radius:6px;touch-action:pan-y}
+canvas{width:100%;max-height:330px;display:block;background:#0e141b;border-radius:6px;touch-action:pan-y}
 #cv3d{touch-action:none}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11.5px;color:var(--mut);margin-top:6px}
 .legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
@@ -282,15 +282,15 @@ button.primary{background:#50d9b7;color:#091720;border:1px solid #50d9b7;font-we
     </div>
     <div class="cols">
       <div>
-        <h3>Truth model</h3>
+        <h3>Truth model · baseline parameters</h3>
         <div class="eq">x = [r(3) v(3) W(3)]
 ṙ = v        v̇ = W − g·ẑ (+ a_kick)
 dW = −θ·W dt + σ_w dB
 θ = 0.5 s⁻¹ (τ = 2 s), σ_w = 2.5 m/s²/√s
 stationary σ_W = σ_w/√(2θ) = 2.5 m/s²
 r₀=(0,0,10) m  v₀=(50,0,250) m/s  g=9.80665</div>
-        <p>Integrated here at the 10 ms publish cadence with the exact OU transition and a trapezoidal kinematic update (the repo uses an adaptive SOSRI integrator). Ground impact at z ≤ 0 is interpolated to z = 0 and ends the track, which is the fix the audit recommends for the overshoot it found.</p>
-        <h3>Estimator</h3>
+        <p>Integrated here at the 10 ms publish cadence with the exact OU transition and a trapezoidal kinematic update (the repo uses an adaptive SOSRI integrator). Ground impact at z ≤ 0 is interpolated to z = 0 and ends the track, while Julia stops at the first sample at or below ground.</p>
+        <h3>Estimator · baseline parameters</h3>
         <div class="eq">x̂ = [p v a]   z = [p; v] + n,  H = [I₆ | 0]
 F(dt): p←p+v·dt+½a·dt²,  v←v+a·dt
 Q(dt) = q·[[dt⁵/20 dt⁴/8 dt³/6]
@@ -311,7 +311,7 @@ seed: P₀ = diag(0.05²×3, 0.20²×3, 25×3), a₀ = 0</div>
         </ul>
         <h3>Scope &amp; fidelity</h3>
         <ul>
-          <li>Mirrored: truth model parameters, 9-D linear CA filter (F, Q, Joseph update, Mahalanobis gate), wire layout, flag bits, per-producer <span class="mono">cov_diag</span> semantics, orchestrator <i>d²</i> with <span class="mono">S_diag = cov + R</span> and 50 ms matching.</li>
+          <li>Mirrored: truth model parameters, 9-D linear CA filter (F, Q, Joseph update, Mahalanobis gate), wire layout, flag bits, per-producer <span class="mono">cov_diag</span> semantics, orchestrator <i>d²</i> with <span class="mono">S_diag = cov + R</span> and exact sample timestamps.</li>
           <li>Not mirrored: SOSRI adaptive stepping and Julia's RNG stream (seed gives repeatable, not bit-identical, runs); wall-clock pacing and ZeroMQ queueing; the IRST sensor model; the engagement engine. Recovery policies are proposals, not repository code.</li>
           <li>ANEES bands assume independent samples. Filter errors are autocorrelated, so treat the band as a guide.</li>
         </ul>
@@ -432,7 +432,7 @@ const DEFS=[
  {id:'sPos',grp:'gSensor',label:'Position σ (true)',unit:'m',min:.01,max:1,step:.01,val:.05},
  {id:'sVel',grp:'gSensor',label:'Velocity σ (true)',unit:'m/s',min:.05,max:2,step:.01,val:.2},
  {id:'q',grp:'gFilter',label:'Process noise q (jerk PSD)',unit:'m²/s⁵',min:.1,max:1000,val:4,log:true},
- {id:'rScale',grp:'gFilter',label:'Assumed R multiplier',unit:'×σ',min:.2,max:5,step:.05,val:1}];
+ {id:'rScale',grp:'gFilter',label:'Assumed noise scale',unit:'×σ',min:.2,max:5,step:.05,val:1}];
 const PRESETS={
  'Repo baseline':{sigW:2.5,theta:.5,sPos:.05,sVel:.2,q:4,rScale:1},
  'Under-tuned Q':{q:.2},'Over-tuned Q':{q:400},
@@ -466,26 +466,29 @@ function newState(){
   return{t:0,r:[0,0,10],v:[50,0,250],W:[0,0,0],rngW:new Gauss(seed),rngM:new Gauss((seed^0x9E3779B9)>>>0),
     ekf:new EKF(),ended:false,kickLeft:0,autoDone:false,bands:[],pktT:0,pktE:0,
     T:[],tx:[],ty:[],tz:[],ex:[],ey:[],ez:[],errP:[],errV:[],sigP:[],sigV:[],s3P:[],s3V:[],
-    d2:[],d2rej:[],d2ok:[],nees:[],anees:[],aLo:[],aHi:[],rr:[],rrExp:[],cumRej:[0],cumUpd:[0],cumNees:[0],
+    d2:[],d2rej:[],d2ok:[],nees:[],anees:[],aLo:[],aHi:[],rr:[],rrExp:[],cumRej:[0],cumUpd:[0],
     rejX:[],mm:{lo:[0,0,0],hi:[0,0,0]},
     n3:0,nIn3:0,mxErr:0,mxErrT:0,rmseSum:0,rawSum:0,rmseN:0,
     orch:{matched:0,unmatched:0,d2sum:0,streak:0,alerts:0},nonfinite:0,resets:0,recov:0,
     lastT:null,lastE:null,flagsE:0,clockMs:0};
 }
-function resetSim(){acc=0;S=newState();running=false;setRunUI();dirty=true;for(const c of charts)c.hover=null}
+function resetSim(){acc=0;S=newState();running=false;setRunUI();dirty=true;for(const c of charts)c.hover=null;
+  document.getElementById('hexIn').value='';
+  document.getElementById('decOut').replaceChildren();
+  updateInspector();updateTiles();updateDiag()}
 
 function stepSim(){
   if(S.ended)return;
   // --- truth: exact OU + trapezoidal kinematics
   const th=P.theta,e=Math.exp(-th*DT),sd=P.sigW*Math.sqrt((1-e*e)/(2*th));
-  if(!S.autoDone&&document.getElementById('chkAuto').checked&&S.t>=10){S.kickLeft=2;S.autoDone=true;S.bands.push([S.t,S.t+2])}
+  if(!S.autoDone&&document.getElementById('chkAuto').checked&&S.t>=10){S.autoDone=true;injectKick()}
   const ak=S.kickLeft>0?30:0;if(S.kickLeft>0)S.kickLeft=Math.max(0,S.kickLeft-DT);
   const W0=S.W,W1=[W0[0]*e+sd*S.rngW.next(),W0[1]*e+sd*S.rngW.next(),W0[2]*e+sd*S.rngW.next()];
   const v0=S.v,v1=[v0[0]+.5*(W0[0]+W1[0])*DT,v0[1]+(.5*(W0[1]+W1[1])+ak)*DT,v0[2]+(.5*(W0[2]+W1[2])-G)*DT];
   let r1=[S.r[0]+.5*(v0[0]+v1[0])*DT,S.r[1]+.5*(v0[1]+v1[1])*DT,S.r[2]+.5*(v0[2]+v1[2])*DT];
   let tEnd=DT;
   if(r1[2]<=0){const f=S.r[2]/(S.r[2]-r1[2]);for(let i=0;i<3;i++)r1[i]=S.r[i]+f*(r1[i]-S.r[i]);r1[2]=0;S.ended=true;tEnd=f*DT}
-  S.r=r1;S.v=v1;S.W=W1;S.t+=tEnd;
+  S.r=r1;S.v=v1;S.W=W1;S.t=Math.round((S.t+tEnd)*1e9)/1e9;
   const tr=[r1[0],r1[1],r1[2],v1[0],v1[1],v1[2]];
   // --- sensor + filter
   const z=[],sp=P.sPos,sv=P.sVel;
@@ -497,7 +500,7 @@ function stepSim(){
   else{
     K.predict(tEnd,P.q);
     const res=K.update(z,Rf,gate);
-    if(res.bad){S.resets++;K.init=false;flags=0}
+    if(res.bad){S.resets++;K.init=false;S.lastT=S.lastE=null;return}
     else{d2=res.d2;rej=res.rej;if(rej)flags|=FLAG_MANEUVER;
       if(rej&&K.consec>=5&&pol!=='none'){
         if(pol==='reseed')K.seed(z,rp,rv);
@@ -505,7 +508,7 @@ function stepSim(){
         S.recov++}}}
   // --- finiteness guard (E4): never publish NaN
   const ok=K.init&&K.x.every(isFinite)&&K.P.every(isFinite);
-  if(K.init&&!ok){S.nonfinite++;K.init=false;return}
+  if(!ok){S.nonfinite++;K.init=false;S.lastT=S.lastE=null;return}
   // --- packets
   S.pktT++;const tsT=BASE_NS+BigInt(Math.round(S.t*1e9))+BigInt(+document.getElementById('selClock').value)*1000000000n;
   S.lastT={id:S.pktT,pid:1,ts:tsT,state:tr.slice(),cov:COV_TRUTH,flags:0};
@@ -515,7 +518,7 @@ function stepSim(){
   // --- orchestrator view (exact event time, S_diag = cov + R)
   const dms=Number(tsE-tsT)/1e6;S.clockMs=dms;
   if(tsE===tsT){S.orch.matched++;let dd=0;for(let i=0;i<6;i++){const ei=est[i]-tr[i];dd+=ei*ei/(Math.max(pc[i],1e-12)+R_DIAG[i])}
-    S.orch.d2sum+=dd;if(dd>16.81){if(++S.orch.streak===3)S.orch.alerts++}else S.orch.streak=0}
+    S.orch.d2sum+=dd;if(dd>16.812){if(++S.orch.streak>=3)S.orch.alerts++}else S.orch.streak=0}
   else S.orch.unmatched++;
   // --- records
   const e6=[0,1,2,3,4,5].map(i=>tr[i]-est[i]);
@@ -526,10 +529,11 @@ function stepSim(){
   S.errP.push(eP);S.errV.push(eV);S.sigP.push(sP);S.sigV.push(sV);S.s3P.push(3*sP);S.s3V.push(3*sV);
   S.d2.push(d2);S.d2rej.push(rej?d2:NaN);S.d2ok.push(rej?NaN:d2);
   S.nees.push(ne);
-  S.cumNees.push(S.cumNees[n]+(isFinite(ne)?ne:0));
   const upd=isFinite(d2)?1:0;S.cumUpd.push(S.cumUpd[n]+upd);S.cumRej.push(S.cumRej[n]+(rej?1:0));
   const w=100,a=Math.max(0,n+1-w),cnt=n+1-a;
-  S.anees.push(cnt>=20?(S.cumNees[n+1]-S.cumNees[a])/cnt:NaN);
+  // A missing value invalidates its window. Never impute zero error.
+  const windowNEES=S.nees.slice(a);
+  S.anees.push(cnt>=20&&windowNEES.every(Number.isFinite)?windowNEES.reduce((x,y)=>x+y,0)/cnt:NaN);
   const bw=1.96*Math.sqrt(12/Math.max(cnt,20));S.aLo.push(6-bw);S.aHi.push(6+bw);
   const w2=1000,b=Math.max(0,n+1-w2),u=S.cumUpd[n+1]-S.cumUpd[b];
   S.rr.push(u>=20?100*(S.cumRej[n+1]-S.cumRej[b])/u:NaN);
@@ -542,7 +546,7 @@ function stepSim(){
 }
 function chi2cdf6(x){const h=x/2;return 1-Math.exp(-h)*(1+h+h*h/2)} // χ² 6 DOF: closed form
 
-function injectKick(){if(S.ended)return;if(S.kickLeft<=0)S.bands.push([S.t,S.t+2]);S.kickLeft=2;dirty=true}
+function injectKick(){if(S.ended)return;if(S.kickLeft<=0)S.bands.push([S.t,S.t+2]);else S.bands[S.bands.length-1][1]=S.t+2;S.kickLeft=2;dirty=true}
 
 /* ============================ Charts ============================ */
 const C={truth:'#5aa9ff',est:'#3ddc97',err:'#ffb454',bad:'#ff5d6c',mut:'#8a98ab',grid:'#1f2a37',txt:'#8a98ab',ok:'#3ddc97'};
@@ -561,7 +565,7 @@ function drawChart(ch){
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
   const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,W,H);
   const ml=ch.ml=ch.log?44:42,mr=10,mt=8,mb=20,pw=W-ml-mr,ph=H-mt-mb,[t0,t1]=xRange();
-  const n=S.T.length,i0=Math.max(0,Math.floor(t0/DT)-1),i1=Math.min(n-1,Math.ceil(t1/DT)+1);
+  const n=S.T.length,i0=Math.max(0,S.T.findIndex(t=>t>=t0)-1),i1=n-1;
   const ser=ch.series();let lo=Infinity,hi=-Infinity;
   const rng=v=>{if(isFinite(v)&&(!ch.log||v>0)){if(v<lo)lo=v;if(v>hi)hi=v}};
   for(const s of ser)for(let i=i0;i<=i1;i++)rng(s.y[i]);
@@ -576,7 +580,7 @@ function drawChart(ch){
   x.textAlign='center';x.textBaseline='top';
   for(const t of niceTicks(t0,t1,6)){const xx=X(t);x.strokeStyle=C.grid;x.beginPath();x.moveTo(xx,mt);x.lineTo(xx,mt+ph);x.stroke();x.fillStyle=C.txt;x.fillText(fmtTick(t)+(t===0?' s':''),xx,mt+ph+4)}
   x.save();x.beginPath();x.rect(ml,mt,pw,ph);x.clip();
-  x.fillStyle='rgba(255,180,84,.10)';for(const[a,b]of S.bands){const xa=Math.max(ml,X(a)),xb=Math.min(ml+pw,X(Math.min(b,S.t+DT)));if(xb>xa)x.fillRect(xa,mt,xb-xa,ph)}
+  x.fillStyle='rgba(255,180,84,.10)';for(const[a,b]of S.bands){const xa=Math.max(ml,X(a)),xb=Math.min(ml+pw,X(Math.min(b,S.t)));if(xb>xa)x.fillRect(xa,mt,xb-xa,ph)}
   for(const h of(ch.hlines?ch.hlines():[])){if(!isFinite(h.v)||(ch.log&&h.v<=0))continue;const y=Y(h.v);x.strokeStyle=h.c;x.setLineDash(h.dash||[5,4]);x.lineWidth=1;x.beginPath();x.moveTo(ml,y);x.lineTo(ml+pw,y);x.stroke()}
   x.setLineDash([]);
   for(const s of ser){
@@ -586,7 +590,12 @@ function drawChart(ch){
   if(ch.hover!==null){const xx=X(ch.hover);x.strokeStyle='#4a5a70';x.beginPath();x.moveTo(xx,mt);x.lineTo(xx,mt+ph);x.stroke()}
   x.restore();
   // readout
-  let idx=ch.hover!==null?Math.min(n-1,Math.max(0,Math.round(ch.hover/DT)-1)):n-1;
+  let idx=n-1;
+  if(ch.hover!==null){
+    idx=S.T.findIndex(t=>t>=ch.hover);
+    if(idx>0 && ch.hover-S.T[idx-1]<S.T[idx]-ch.hover)idx--;
+    if(idx<0 || Math.abs(S.T[idx]-ch.hover)>DT/2+1e-9)idx=-1;
+  }
   if(idx>=0&&n>0){ch.ro.textContent='t='+S.T[idx].toFixed(2)+'s  '+ser.filter(s=>s.name).map(s=>s.name+'='+fmtVal(s.y[idx])).join('  ')}else ch.ro.textContent=''}
 function fmtVal(v){if(!isFinite(v))return'–';const a=Math.abs(v);return a>=100?v.toFixed(0):a>=1?v.toFixed(2):a>=.01?v.toFixed(3):v.toExponential(1)}
 function initCharts(){
@@ -636,9 +645,9 @@ function draw3D(){
 const TILES=[['rmse','3D RMSE · filtered / raw'],['t','Sim time'],['rv','|r| · |v|'],['ep','Pos error |e_p|'],['sp','σ_p (RMS scale)'],['in3','Within 3σ_p'],['rej','Gate rejections'],['anees','ANEES (1 s)'],['mx','Peak pos error']];
 function buildTiles(){document.getElementById('tiles').innerHTML=TILES.map(t=>`<div class="tile"><div class="k">${t[1]}</div><div class="v" id="t_${t[0]}">–</div><div class="s" id="s_${t[0]}"></div></div>`).join('')}
 function setTile(id,v,s,cls){const e=document.getElementById('t_'+id);e.textContent=v;e.className='v '+(cls||'');document.getElementById('s_'+id).textContent=s||''}
-function verdict(){const n=S.anees.length;if(n<30)return{txt:'warming up',cls:'',chip:''};
+function verdict(){const n=S.anees.length;if(n<20)return{txt:'warming up',cls:'',chip:''};
   const a=S.anees[n-1],lo=S.aLo[n-1],hi=S.aHi[n-1];
-  if(!isFinite(a))return{txt:'warming up',cls:'',chip:''};
+  if(!isFinite(a))return{txt:'unavailable',cls:'',chip:''};
   if(a>hi)return{txt:'above reference',cls:'badc',chip:'bad'};
   if(a<lo)return{txt:'below reference',cls:'warnc',chip:'warn'};
   return{txt:'inside reference',cls:'',chip:''}}
@@ -679,7 +688,8 @@ function msgHtml(o){if(!o.issues.length)return'<span class="good">✔ valid: len
 function currentPacketBuf(){const p=pktSel==='truth'?S.lastT:S.lastE;return p?packTrack(p.id,p.pid,p.ts,p.state,p.cov,p.flags):null}
 function updateInspector(){
   const p=pktSel==='truth'?S.lastT:S.lastE;
-  if(!p){document.getElementById('pktMeta').textContent='';document.getElementById('hex').textContent='(no packet yet: press Play)';document.querySelector('#fieldTbl tbody').innerHTML='';document.getElementById('pktMsg').textContent='';document.getElementById('flagRow').innerHTML='';return}
+  document.getElementById('btnLoadCur').disabled=!p;
+  if(!p){document.getElementById('pktMeta').textContent='';document.getElementById('hex').textContent=S.resets||S.nonfinite?'No valid packet at this step':'(no packet yet: press Play)';document.querySelector('#fieldTbl tbody').innerHTML='';document.getElementById('pktMsg').textContent='';document.getElementById('flagRow').innerHTML='';return}
   const buf=packTrack(p.id,p.pid,p.ts,p.state,p.cov,p.flags),{rows,o}=renderPacket(buf,pktSel==='truth'?'sample time + optional fault':'copied sample time');
   fillTable(rows);document.getElementById('pktMsg').innerHTML=msgHtml(o)}
 function decodeHex(){
@@ -695,15 +705,16 @@ function decodeHex(){
 function updateDiag(){
   const n=S.T.length,sec=S.t||1,d=[
    ['Sim cadence','100 Hz'],['Packets :5555 (pid 1)',S.pktT+' ('+(S.pktT/sec).toFixed(0)+'/sim-s)'],['Packets :5556 (pid 2)',S.pktE+' ('+(S.pktE/sec).toFixed(0)+'/sim-s)'],
-   ['Packet inspector','manual decoding'],['Non-finite filter outputs',S.nonfinite+(S.nonfinite?' (filter reset)':'')],
+   ['Packet inspector','manual decoding'],['Invalid updates skipped',S.nonfinite+S.resets],
    ['Gate rejections (last 10 s)',n?(S.cumRej[n]-S.cumRej[Math.max(0,n-1000)])+'':'0'],['Recovery actions fired',S.recov+''],
    ['Orchestrator matched / unmatched',S.orch.matched+' / '+S.orch.unmatched],['Orchestrator mean d² (cov+R)',S.orch.matched?(S.orch.d2sum/S.orch.matched).toFixed(2):'–'],
-   ['Orchestrator 3-frame alerts',S.orch.alerts+''],['Est − truth stamp',S.clockMs.toFixed(1)+' ms'+(S.clockMs!==0?'  ▲ unmatched':'')],
+   ['Orchestrator flagged frames',S.orch.alerts+''],['Est − truth stamp',S.clockMs.toFixed(1)+' ms'+(S.clockMs!==0?'  ▲ unmatched':'')],
    ['Track state',S.ended?'ended at z = 0 (clamped)':running?'live':'idle']];
   document.getElementById('diag').innerHTML=d.map(r=>`<div><span>${r[0]}</span><b class="${String(r[1]).includes('▲')||(r[0].startsWith('Orchestrator matched')&&S.orch.unmatched>0)?'badc':''}">${r[1]}</b></div>`).join('')}
 
 /* ============================ Main loop & wiring ============================ */
 function setRunUI(){
+  document.getElementById('btnKick').disabled=S.ended;
   const b=document.getElementById('btnPlay');b.textContent=running?'❚❚ Pause':'▶ Play';b.disabled=S.ended;
   const c=document.getElementById('chipState');c.textContent=S.ended?'END OF TRACK':running?'RUNNING':'PAUSED';c.className='chip '+(S.ended?'warn':running?'on':'')}
 let last=performance.now(),acc=0,uiClock=0;
@@ -736,6 +747,7 @@ function init(){
   cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY,az,el];cv.setPointerCapture(e.pointerId)});
   cv.addEventListener('pointermove',e=>{if(!drag)return;az=drag[2]+(e.clientX-drag[0])*.008;el=Math.max(0,Math.min(Math.PI/2,drag[3]+(e.clientY-drag[1])*.008));document.querySelectorAll('#viewSeg button').forEach(x=>x.classList.remove('on'));dirty=true});
   cv.addEventListener('pointerup',()=>{drag=null});cv.addEventListener('pointercancel',()=>{drag=null});
+  document.getElementById('hexIn').oninput=()=>document.getElementById('decOut').replaceChildren();
   document.getElementById('btnDecode').onclick=decodeHex;
   document.getElementById('btnLoadCur').onclick=()=>{const b=currentPacketBuf();if(b){document.getElementById('hexIn').value=hexOf(b).join(' ');decodeHex()}};
   // Generated by the same synthetic case as tests/test_render.py.

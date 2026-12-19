@@ -4,7 +4,7 @@ optionally engagement.csv).
 Usage
 -----
     python tools/make_assets.py                       # event-time series only
-    python tools/make_assets.py --no-engagement       # EKF-only assets
+    python tools/make_assets.py --no-engagement       # Kalman-only assets
     # Legacy data with verified aligned timestamps only
     python tools/make_assets.py --run path/to/run.csv \
         --engagement path/to/engagement.csv --out-dir docs/img
@@ -20,7 +20,7 @@ Schema expected
   where `state` is one of IDLE / ARMED / ENGAGED / KILL / MISS.
 
 The script degrades gracefully: if `engagement.csv` is missing or the
-`--no-engagement` flag is passed, it produces the legacy EKF-only assets
+`--no-engagement` flag is passed, it produces the legacy Kalman-only assets
 so older runs and CI keep working.
 """
 from __future__ import annotations
@@ -106,7 +106,7 @@ def _shade_phase(ax, df_run, eng_summary, history_t0_s=0.0):
     `df_run` must contain a `t_s` column (seconds since first run.csv sample)
     and the original `ts_ns`. We map engagement timestamps to the run timeline
     via linear interpolation on ts_ns -> t_s so the bands line up with the
-    EKF error/d^2 traces drawn on the same axis.
+    Kalman error/d^2 traces drawn on the same axis.
     """
     if eng_summary is None or df_run.empty:
         return
@@ -131,7 +131,7 @@ def _shade_phase(ax, df_run, eng_summary, history_t0_s=0.0):
         t_lock_end = t_eng if t_eng is not None else t_end
         if t_lock_end > t_lock:
             ax.axvspan(t_lock, t_lock_end, color=LOCK_COLOR,
-                       alpha=0.10, label="LOCKED")
+                       alpha=0.10, label="ARMED")
             label_used = True
     if t_eng is not None and t_end > t_eng:
         ax.axvspan(t_eng, t_end, color=ENGAGE_COLOR,
@@ -162,11 +162,11 @@ def make_hero(df: pd.DataFrame, eng: pd.DataFrame | None,
     ax3.plot(df.px, df.py, df.pz, color=TRUTH_COLOR, lw=1.6,
              label="truth (sim)")
     ax3.plot(df.ex, df.ey, df.ez, color=ESTIMATE_COLOR, lw=1.0, alpha=0.95,
-             label="EKF estimate")
+             label="Kalman estimate")
     ax3.scatter([df.px.iloc[0]], [df.py.iloc[0]], [df.pz.iloc[0]],
-                c=TRUTH_COLOR, s=60, label="launch")
+                c=TRUTH_COLOR, s=60, label="first sample")
     ax3.scatter([df.px.iloc[-1]], [df.py.iloc[-1]], [df.pz.iloc[-1]],
-                c=KILL_COLOR, s=60, label="impact (target)")
+                c=KILL_COLOR, s=60, label="last sample")
 
     title_extra = ""
     if eng is not None and not eng.empty:
@@ -196,7 +196,7 @@ def make_hero(df: pd.DataFrame, eng: pd.DataFrame | None,
     ax3.set_zlabel("z [m]", color=TEXT_COLOR)
     ax3.tick_params(colors=TEXT_COLOR)
     ax3.set_title(
-        "AEGIS-LINK :: track -> lock -> engage" + title_extra,
+        "AEGIS-LINK · Recorded trajectory" + title_extra,
         color=TEXT_COLOR, pad=12)
     ax3.legend(facecolor=BG_COLOR, edgecolor=GRID_COLOR,
                labelcolor=TEXT_COLOR, loc="upper left", fontsize=8)
@@ -208,26 +208,26 @@ def make_hero(df: pd.DataFrame, eng: pd.DataFrame | None,
     ax_err = fig.add_subplot(gs[0, 1])
     ax_err.set_facecolor(BG_COLOR)
     ax_err.plot(df.t_s, df.err_norm * 1000, color=ESTIMATE_COLOR, lw=0.9)
-    ax_err.axvspan(0, 10, color="orange", alpha=0.10, label="warm-up")
+    ax_err.axvspan(0, min(10, df.t_s.iloc[-1]), color="orange", alpha=0.10, label="warm-up")
     if summary is not None:
         _shade_phase(ax_err, df, summary)
-    ax_err.set_yscale("log")
+    ax_err.set_yscale("symlog", linthresh=1)
     ax_err.set_ylabel("|err| [mm]", color=TEXT_COLOR)
     ax_err.tick_params(colors=TEXT_COLOR)
     ax_err.grid(alpha=0.3, color=GRID_COLOR)
     ax_err.legend(facecolor=BG_COLOR, edgecolor=GRID_COLOR,
                   labelcolor=TEXT_COLOR, fontsize=8, loc="upper right")
-    ax_err.set_title("Position error (truth - EKF)",
+    ax_err.set_title("Position error (truth - Kalman)",
                      color=TEXT_COLOR, fontsize=10)
 
     # ---- d^2 panel --------------------------------------------------------
     ax_d2 = fig.add_subplot(gs[1, 1])
     ax_d2.set_facecolor(BG_COLOR)
-    ax_d2.plot(df.t_s, np.maximum(df.d2, 1e-2), color=TRUTH_COLOR, lw=0.9)
-    ax_d2.axhline(16.81, color=KILL_COLOR, ls="--", lw=0.8, alpha=0.8)
+    ax_d2.plot(df.t_s, df.d2, color=TRUTH_COLOR, lw=0.9)
+    ax_d2.axhline(16.812, color=KILL_COLOR, ls="--", lw=0.8, alpha=0.8)
     if summary is not None:
         _shade_phase(ax_d2, df, summary)
-    ax_d2.set_yscale("log")
+    ax_d2.set_yscale("symlog", linthresh=0.01)
     ax_d2.set_xlabel("t [s]", color=TEXT_COLOR)
     ax_d2.set_ylabel(r"$d^2$", color=TEXT_COLOR)
     ax_d2.tick_params(colors=TEXT_COLOR)
@@ -239,7 +239,7 @@ def make_hero(df: pd.DataFrame, eng: pd.DataFrame | None,
     plt.close(fig)
     print(f"hero.png: {os.path.getsize(out_path) / 1024:.0f} KB"
           + (f"  [engagement overlay: {summary['outcome']}]"
-             if summary else "  [EKF-only]"))
+             if summary else "  [Kalman-only]"))
 
 
 # --------------------------------------------------------------------------
@@ -298,9 +298,13 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
     axe.set_facecolor(BG_COLOR)
 
     # 3D limits: include interceptor extent so it stays in frame.
-    all_x = [df.px.min(), df.px.max()]
-    all_y = [df.py.min(), df.py.max()]
-    all_z = [0.0,         df.pz.max() * 1.05]
+    def extent(ref, estimate):
+        low, high = min(ref.min(), estimate.min()), max(ref.max(), estimate.max())
+        pad = max(0.01, 0.03 * (high - low))
+        return [low - pad, high + pad]
+    all_x = extent(df.px, df.ex)
+    all_y = extent(df.py, df.ey)
+    all_z = extent(df.pz, df.ez)
     if eng_ix is not None:
         finite = np.isfinite(eng_ix) & np.isfinite(eng_iy) & np.isfinite(eng_iz)
         if finite.any():
@@ -315,7 +319,7 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
     ax3.set_ylabel("y [m]", color=TEXT_COLOR)
     ax3.set_zlabel("z [m]", color=TEXT_COLOR)
     ax3.tick_params(colors=TEXT_COLOR)
-    title = "Replay 3D - truth (green) / EKF (amber)"
+    title = "Replay 3D - truth (green) / Kalman (amber)"
     if eng_ix is not None:
         title += " / interceptor (cyan)"
     ax3.set_title(title, color=TEXT_COLOR, pad=10)
@@ -324,10 +328,10 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
         axis.pane.set_edgecolor(GRID_COLOR)
 
     axe.set_xlim(0, df.t_s.iloc[-1])
-    axe.set_ylim(1, max(2, df.err_norm.iloc[200:].quantile(0.999) * 1000 * 1.2))
-    axe.set_yscale("log")
+    axe.set_ylim(0, max(2, df.err_norm.max() * 1000 * 1.2))
+    axe.set_yscale("symlog", linthresh=1)
     axe.set_xlabel("t [s]", color=TEXT_COLOR)
-    axe.set_ylabel("|err| [mm] (log)", color=TEXT_COLOR)
+    axe.set_ylabel("|err| [mm]", color=TEXT_COLOR)
     axe.tick_params(colors=TEXT_COLOR)
     axe.grid(alpha=0.3, color=GRID_COLOR)
     axe.set_title("Position error", color=TEXT_COLOR)
@@ -365,7 +369,7 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
         h_est._offsets3d   = ([sub.ex.iloc[-1]], [sub.ey.iloc[-1]],
                               [sub.ez.iloc[-1]])
         l_err.set_data(df.t_s.iloc[:i + 1].values,
-                       np.maximum(df.err_norm.iloc[:i + 1].values * 1000, 0.5))
+                       df.err_norm.iloc[:i + 1].values * 1000)
         fc_state = "SEARCHING"
         if eng_ix is not None:
             # Only show the interceptor once it has actually launched.
@@ -374,7 +378,7 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
                 l_intc.set_data_3d(eng_ix[ji:i + 1], eng_iy[ji:i + 1],
                                    eng_iz[ji:i + 1])
                 h_intc._offsets3d = ([eng_ix[i]], [eng_iy[i]], [eng_iz[i]])
-                # LOS line from interceptor head to current EKF estimate.
+                # LOS line from interceptor head to current Kalman estimate.
                 l_los.set_data_3d([eng_ix[i], df.ex.iloc[i]],
                                   [eng_iy[i], df.ey.iloc[i]],
                                   [eng_iz[i], df.ez.iloc[i]])
@@ -393,15 +397,17 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
                 hud_text += f"   rng {rng:6.1f} m   pred_miss {pmis:5.2f} m"
         hud.set_text(hud_text)
 
-        if fc_state in ("KILL", "MISS"):
+        if eng_state_per_frame is None:
+            banner.set_text("")
+        elif fc_state in ("KILL", "MISS"):
             banner.set_text(f"FC: ** {fc_state} **")
             banner.set_color(KILL_COLOR if fc_state == "KILL" else "#ff9a3c")
         elif fc_state == "ENGAGED":
             banner.set_text("FC: ENGAGED");  banner.set_color(INTERCEPTOR_COLOR)
         elif fc_state == "ARMED":
-            banner.set_text("FC: LOCKED");   banner.set_color(LOCK_COLOR)
+            banner.set_text("FC: ARMED");   banner.set_color(LOCK_COLOR)
         else:
-            banner.set_text("FC: SEARCHING"); banner.set_color(TEXT_COLOR)
+            banner.set_text("FC: IDLE"); banner.set_color(TEXT_COLOR)
 
         artists = [l_truth, l_est, l_err]
         if l_intc is not None:
@@ -415,7 +421,7 @@ def make_gif(df: pd.DataFrame, eng: pd.DataFrame | None,
     plt.close(fig)
     print(f"demo.gif:  {os.path.getsize(out_path) / 1024:.0f} KB"
           + (f"  [engagement overlay: {summary['outcome']}]"
-             if summary else "  [EKF-only]"))
+             if summary else "  [Kalman-only]"))
 
 
 # --------------------------------------------------------------------------
@@ -433,7 +439,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                     help="Directory where hero.png and demo.gif are written. "
                          "Default: docs/img")
     ap.add_argument("--no-engagement", action="store_true",
-                    help="Force EKF-only assets even if engagement.csv exists "
+                    help="Force Kalman-only assets even if engagement.csv exists "
                          "(legacy / sanity-check mode).")
     return ap.parse_args(argv)
 
@@ -468,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     eng = None if args.no_engagement else _load_engagement(args.engagement)
     if eng is None and args.engagement and not args.no_engagement:
         print(f"[assets] no usable {args.engagement}; "
-              "producing EKF-only assets.", file=sys.stderr)
+              "producing Kalman-only assets.", file=sys.stderr)
 
     make_hero(df, eng, os.path.join(args.out_dir, "hero.png"))
     make_gif(df,  eng, os.path.join(args.out_dir, "demo.gif"))

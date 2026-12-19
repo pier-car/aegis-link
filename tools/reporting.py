@@ -103,11 +103,34 @@ def read_run(root):
     if not status.exists():
         raise ValueError("No verified capture. Run ./run_demo.sh first.")
     meta = json.loads(status.read_text())
-    if meta["status"] != "complete":
-        raise ValueError(f"Last run is {meta['status']}. See {meta['logs']}.")
+    if not isinstance(meta, dict) or meta.get("status") != "complete":
+        state = meta.get("status", "invalid") if isinstance(meta, dict) else "invalid"
+        raise ValueError(f"Last run is {state}. See {status}.")
     data = {name: records(root/name) for name in HEADERS}
-    if any(digest(root/name) != meta["sha256"][name] for name in HEADERS):
+    hashes = meta.get("sha256")
+    if not isinstance(hashes, dict) or any(
+        digest(root/name) != hashes.get(name) for name in HEADERS
+    ):
         raise ValueError("capture files have changed since validation")
+    summary = summarize(data["run.csv"])
+    for key, value in summary.items():
+        saved = meta.get(key)
+        if isinstance(value, float) and type(saved) in (float, int):
+            if math.isclose(value, saved, rel_tol=1e-12):
+                continue
+        if key not in meta or type(saved) is not type(value) or saved != value:
+            raise ValueError(f"tracking summary disagrees with recorded samples ({key})")
+    ir = data["ir_sensor.csv"]
+    clutter = sum(row["is_false_alarm"] for row in ir)
+    received, missed = meta.get("received"), meta.get("missed")
+    if (type(received) is not int or type(missed) is not int or received <= 0 or missed < 0
+            or type(meta.get("detections")) is not int or type(meta.get("false_alarms")) is not int
+            or meta.get("detections") != len(ir) - clutter or meta.get("false_alarms") != clutter
+            or received != missed + len(ir) - clutter):
+        raise ValueError("IR summary disagrees with recorded observations")
+    state = data["engagement.csv"][-1]["state"]
+    if meta.get("outcome") != (state if state in ("MISS", "KILL") else "INCOMPLETE"):
+        raise ValueError("scenario label disagrees with last recorded state")
     if json.loads(status.read_text()) != meta:
         raise ValueError("capture changed while loading")
     return data, meta
