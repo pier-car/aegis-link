@@ -1,16 +1,20 @@
 # AEGIS-LINK
 
-**How much of a flight path can you reconstruct from noisy measurements?** I built AEGIS-LINK to explore this question across three languages. Julia simulates a moving point under gravity and random acceleration. C++ estimates its motion from noisy position and velocity. Python checks the result against the simulated reference and records a separate passive infrared experiment.
+**How accurately can we reconstruct a flight from noisy measurements?** In the default browser simulation, the 3D position error (RMSE) fell from **8.59 cm to 1.63 cm** over the same 3,757 samples. A linear Kalman filter combines noisy position and velocity readings with the previous estimate. The simulation provides the true path, so we can measure the error directly.
 
-[Open the browser experiment](https://pier-car.github.io/aegis-link/) · [Inspect the C++ filter](tracking_system/main.cpp) · [Explore the notebook](analysis.ipynb) · [Run the tests](#verification)
+[**Try the demo**](https://pier-car.github.io/aegis-link/) · [C++ filter](tracking_system/main.cpp) · [Analysis notebook](analysis.ipynb) · [Reproduce the results](#verification)
+
+Press **Play** and leave the controls unchanged. The run takes about 24 seconds at the default speed. The two paths nearly overlap at this scale. Look at the first tile for the difference in centimetres.
 
 ![3D position RMSE per complete second in the browser model, seed 668181. Raw errors are around 8 to 9 cm, filtered errors around 1 to 2 cm.](docs/img/position-error.png)
 
 ## A result you can reproduce
 
-Open the browser experiment, keep the default settings and press **Play**. After ten simulated seconds, the first tile compares the filtered position against the raw position measurement. The seed fixes the synthetic input. Changing model parameters starts a fresh trial.
+The first tile lists the **filtered estimate first** and the **raw measurement second**. Smaller is better. Both errors exclude the first ten simulated seconds. The seed fixes the synthetic input. Changing model parameters starts a fresh trial.
 
-The table reports **3D position RMSE in the browser model**. Both columns use the same timestamps and the same simulated reference. The estimator also uses velocity measurements and the history of the trajectory. The chart above uses complete one-second windows. The table includes every retained sample through the end of each run.
+**Why can ANEES show “above reference” at the end?** The position RMSE summarizes distances over the run after warm-up. ANEES checks whether position and velocity errors match the filter’s stated uncertainty over the most recent 100 samples. In the default run the final value is 8.38 against a reference mean of 6. The estimate can be close in centimetres while its uncertainty is too optimistic in that window. Adjacent errors are correlated, so the band is a visual guide.
+
+The table reports **3D position RMSE in the browser model**. The chart above uses complete one-second windows. The table includes every retained sample through the end of each run.
 
 | Seed | Samples after 10 s | Raw | Filtered | Reduction |
 |---:|---:|---:|---:|---:|
@@ -33,6 +37,8 @@ The browser uses a discrete wind update and trapezoidal kinematics. Streamlit us
 
 ## What the sensors actually measure
 
+Some early project descriptions use “EKF” and “sensor fusion”. The equations and data flow below describe the current implementation. The recorded timestamps measure sample spacing and cannot establish end-to-end latency.
+
 The C++ filter reads only the simulator stream. It adds synthetic Gaussian noise to position and velocity before estimation. The plots are visualizations. **There is no active radar model or radar–infrared fusion.**
 
 The [ground-based passive infrared model](ir_sensor/main.py) sees the same simulated flight through a separate branch. It draws detections, noisy directions and occasional false alarms. To plot a point in 3D, it draws a range proxy around the *known simulated distance*. That assumption makes the illustration possible. A passive sensor alone would not have that ground-truth distance.
@@ -42,6 +48,8 @@ The IR output feeds the viewer, CSV and notebook. It never updates the Kalman st
 The separate legacy Streamlit app draws wind, measurements and IR events from one random generator. Changing an IR setting can therefore change later simulated inputs. This is a reproducibility issue and does not indicate sensor fusion. Use the browser workbench for the controlled comparison above and the native logs to inspect the separate IR branch.
 
 ## Native data flow
+
+I built the native pipeline in three languages. Julia simulates the flight, C++20 estimates the state, and Python pairs the records by timestamp and measures the error. The browser demo runs independently in JavaScript.
 
 | Process | Reads | Writes |
 |---|---|---|
@@ -55,9 +63,9 @@ The diagnostic process publishes no commands. Its local status and the scenario 
 
 ### Dynamics and estimation
 
-The reference is a ballistic point mass. The wind term represents correlated random acceleration. Each component follows an Ornstein–Uhlenbeck process with a nominal correlation time of two seconds. There is no powered rocket flight model. In the native example the run ends at the first sampled ground crossing.
+The [Julia model](simulation_engine/main.jl#L80-L101) describes a ballistic point mass with drift affine in the state and additive noise. The wind term represents correlated random acceleration. Each component follows an Ornstein–Uhlenbeck process with a nominal correlation time of two seconds. There is no powered rocket flight model. In the native example the run ends at the first sampled ground crossing.
 
-The tracker uses nine state variables, three each for position, velocity and acceleration. Its transition and measurement equations are linear. Some source identifiers retain the historical name `EKF`. This implementation uses a constant-acceleration **linear Kalman filter** with a white-jerk process model, a six-component innovation gate and a Joseph covariance update.
+The tracker uses nine state variables, three each for position, velocity and acceleration. Its transition and measurement equations are linear. The [C++ class](tracking_system/main.cpp#L100-L143) retains the name `EKF_CA`. Its prediction uses `F(dt) * x` and the predicted measurement uses a fixed `H * x`. The time step can vary, but neither matrix depends on the estimated state. A curved trajectory alone does not require nonlinear estimation. This implementation uses a constant-acceleration **linear Kalman filter** with a white-jerk process model, a six-component innovation gate and a Joseph covariance update.
 
 A rejected measurement can reflect an outlier or model mismatch. Persistent rejections can leave the estimate coasting. Alternative recovery controls on the browser page are experiments specific to that page.
 
