@@ -25,6 +25,12 @@ The table reports **3D position RMSE in the browser model**. The chart above use
 
 The [browser check](tools/check_workbench.py) captures inputs before the update, recalculates both errors and checks them against the displayed accumulators. Reductions use unrounded values. These four default scenarios illustrate noise reduction under the chosen assumptions. They provide no evidence about field performance, anomaly detection rates, transport latency or the accuracy of other implementations.
 
+## Separate experiment · Glide Lab
+
+[**Explore the sailplane data**](https://pier-car.github.io/aegis-link/glide/) · [Equations, code and validation](glide/README.md)
+
+How much can a change in the air bias our estimate of a sailplane’s performance? I compared a linear KF, an extended Kalman filter and an unscented Kalman filter on 300 paired synthetic trials per condition. In the nominal case the EKF and KF were nearly tied. An unmodeled upward current more than doubled the EKF’s mean curve error. This independent study estimates a still-air sink curve from onboard measurements. The flight reconstruction demo above continues to use its original linear filter.
+
 ## Which version am I looking at?
 
 | Version | What runs | Where to start |

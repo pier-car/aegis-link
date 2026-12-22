@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Glide Lab · Pierpaolo Careddu</title>
+<meta name="description" content="A sailplane experiment with 300 paired trials. Explore how the choice of measurements and assumptions affects Kalman estimates of sink rate.">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142f3e;background:#f3f5f2;font:15px/1.48 system-ui,sans-serif}
+main{width:min(1150px,94%);margin:auto}header,footer,.row,.key,.ctrl,.modes,.tabs,nav{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{height:64px}a{color:inherit;text-underline-offset:4px}header b{font-size:18px;letter-spacing:-.7px}header a,nav,footer{font-size:13px;font-weight:550}
+header b span{display:inline-grid;place-items:center;vertical-align:middle;line-height:1;width:30px;height:30px;background:#123548;color:white;border-radius:8px;padding:4px 8px;margin-right:8px}nav{gap:20px}
+.hero{background:#102e41;border-radius:20px;position:relative;isolation:isolate;color:#f5fcfc;overflow:hidden;padding:32px 38px}
+.hero svg{position:absolute;height:100%;width:61%;right:0;top:0;z-index:-1}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(35px,3.8vw,52px);line-height:1.04;letter-spacing:-.048em;font-weight:640;margin:13px 0 15px}
+.hero p{max-width:49%;color:#dfebec;font-size:16px;line-height:1.5}
+small,.eyebrow{font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.085em;text-transform:uppercase;color:#456572}
+.hero small{color:#92e2d5}
+.modes{margin:20px 0 14px;gap:8px}
+.tabs,.ctrl{justify-content:flex-start;gap:5px}
+button,input{cursor:pointer;accent-color:#077866}
+button{color:#274352;font:600 13px/1.3 system-ui,sans-serif;background:transparent;border:1px solid #cbd6d6;padding:10px 14px;border-radius:9px}
+button:hover{border-color:#167364;background:#e4f4ef}
+button[aria-pressed=true],.play{background:#15384b;color:white;border-color:#15384b}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #e28127;outline-offset:3px}
+section,aside,article,details{background:#fff;border:1px solid #dfe6e2;border-radius:16px;padding:22px}
+.lab{display:grid;grid-template-columns:1.9fr 1fr;gap:15px}
+.lab>*{min-width:0}h2{font-size:22px;letter-spacing:-.035em;font-weight:650}h3{font-size:16px;letter-spacing:-.02em}
+.key{gap:14px;color:#425d69;font-size:12px;justify-content:flex-start}.key i{display:inline-block;width:19px;border-top:3px solid #058476;vertical-align:middle;margin-right:5px}
+.key .ref{border-top:2px dashed #193345}.key .dot{width:7px;height:7px;border:0;border-radius:50%;background:#df8834}
+#plot{width:100%;display:block;margin:10px 0}
+.ctrl{border-top:1px solid #e2e8e5;padding-top:13px;gap:10px}.ctrl input{flex:1;min-width:60px;width:50px}
+.play{min-width:84px;font-variant-emoji:text}.play:hover{background:#225069}
+output{font:600 12px monospace;white-space:nowrap}aside{display:flex;flex-direction:column;gap:14px}
+aside .tabs{margin-top:7px}aside button{flex:1}aside button[aria-pressed=true]{background:#087868;border-color:#087868}
+.metric{font-size:40px;font-weight:620;letter-spacing:-1.6px;line-height:1.2;color:#077566;font-variant-numeric:tabular-nums}
+.metric span{font-size:17px;letter-spacing:0}
+.sub,aside p,article p,details p{color:#47606b;font-size:14px;line-height:1.5}
+#note{padding:14px;background:#edf5f1;border-radius:10px;margin-top:auto}
+#note p{margin:5px 0 0;color:#294c4c}
+#readings{font-size:13px;color:#536975}
+article,details{margin-top:16px}article .row{margin-bottom:5px}
+.table{overflow:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px;margin:12px 0}
+th,td{text-align:right;padding:10px;border-bottom:1px solid #dde7e7}th:first-child,td:first-child{text-align:left}
+thead{color:#536975;font-size:12px}tr.active{background:#e8f6f2;color:#026c5e;font-weight:650}
+#delta{font-weight:600;color:#1b3947;padding:3px 0 8px}
+details summary{font-weight:650;cursor:pointer}details p{margin-top:10px}footer{margin:22px 0 40px;color:#465e6a}
+@media(max-width:850px){.lab{grid-template-columns:1fr}.hero{padding:24px}.hero p{max-width:62%}.hero svg{width:56%}
+#plot{max-height:335px}aside{display:grid;grid-template-columns:1fr 1fr}#note{grid-column:span 2}.modes .eyebrow{display:none}}
+@media(max-width:620px){main{width:94%}header{height:55px}header b{font-size:16px}nav a:first-child{display:none}
+.hero{padding:20px 18px 147px}.hero svg{height:130px;width:100%;top:auto;bottom:0}.hero p{font-size:14px;max-width:none}.hero h1{font-size:35px;margin:8px 0 10px}.fade{display:none}
+.modes .tabs{display:grid;grid-template-columns:repeat(3,1fr);width:100%}.tabs button{padding:9px 5px;font-size:12px;height:100%}
+section,aside,article,details{padding:14px}.modes{margin:12px 0}.key{gap:10px;font-size:11px}
+aside{display:flex;gap:12px}.ctrl{gap:5px}.play{min-width:65px;padding:9px 6px}h2{font-size:20px}th,td{font-size:12px;padding:7px 3px}thead th{font-size:10px}
+.row{gap:5px}small,.eyebrow{font-size:10px}#plot{margin:7px 0}.metric{font-size:34px}}
+</style>
+<main>
+<header><b><span>∿</span> Glide Lab</b><nav><a href="#results">Results</a><a href="https://github.com/pier-car/aegis-link/tree/main/glide">Methods &amp; code ↗</a></nav></header>
+<div class="hero">
+<small>Flight science &nbsp; / &nbsp; Synthetic experiment</small>
+<h1>Reading the air</h1>
+<p>How fast would a sailplane sink in still air? A moving air mass changes what the instrument reads. Explore how three filters recover the underlying curve.</p>
+<svg viewBox="0 0 650 240" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Illustration of a white sailplane above an Alpine valley">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#65b7be"/><stop offset=".69" stop-color="#e1e5c4"/></linearGradient>
+<linearGradient id="fade"><stop stop-color="#102e41"/><stop offset=".37" stop-color="#102e41" stop-opacity="0"/></linearGradient>
+<linearGradient id="wing" x2=".2" y2="1"><stop stop-color="#fff"/><stop offset=".7" stop-color="#e7f2ef"/><stop offset="1" stop-color="#9fbdc4"/></linearGradient>
+</defs>
+<path fill="url(#sky)" d="M0 0H650V240H0z"/>
+<circle cx="550" cy="72" r="44" fill="#ffe4a6"/>
+<g fill="none" stroke="#f8ffff" opacity=".34"><path d="M0 70Q140 0 251 46T500 22T690 4M0 81Q144 7 251 57T500 33T690 15M0 92Q144 18 251 68T500 44T690 26"/></g>
+<path fill="#79acac" d="M0 130L90 99 180 140 242 106 278 136 355 95 394 124 429 111 465 133 531 101 563 125 660 92V245H0z"/>
+<path fill="#447a88" d="M0 135L130 126 197 82 250 137 280 128 355 181 461 145 485 156 573 113 610 133 660 104V245H0z"/>
+<path fill="#d9e3d6" d="M155 110L197 82 231 117 202 103 199 113 184 100ZM537 131L573 113 602 129 570 123 567 130 561 126Z"/>
+<path fill="#225669" d="M0 107L110 132 153 126 235 167 274 158 370 204 424 175 447 181 533 152 559 171 650 139V245H0z"/>
+<path fill="#12394b" d="M0 139L115 153 198 180 224 174 338 222 393 212 429 221 515 183 536 191 650 151V245H0z"/>
+<path fill="#102e41" d="M0 172L220 214 270 207 380 246H0ZM442 246L650 182V246Z"/>
+<path class="fade" fill="url(#fade)" d="M0 0H650V240H0z"/>
+<g transform="translate(384 101) rotate(-23)">
+<path d="M-99 -1L-109 -28 -103 -28 -85 -1 -91 27 -97 28Z" fill="#aac7cd"/>
+<path d="M-105 1L-103 -15 -97 -20 -86 -3 -20 -5 16 -9C49 -14 83 -7 86 0Q82 8 45 9L-17 5Z" fill="url(#wing)"/>
+<path d="M-8 -4L-74 -106 -65 -103 18 -6Z" fill="#f3fbf9"/>
+<path d="M-74 -106L-65 -103 -58 -95 -68 -97Z" fill="#e36b34"/>
+<path d="M-14 3L-55 103 -42 99 18 4Z" fill="url(#wing)"/>
+<path d="M-55 103L-42 99 -37 91 -51 94Z" fill="#f7793f"/>
+<path d="M29 -6Q53 -15 69 -4Q64 2 34 1Z" fill="#214457"/><path d="M38 -6L55 -8 46 -5Z" fill="#9ad6dc"/>
+<path d="M-102 1L-110 -19 -101 -16 -88 0Z" fill="#f6faf8"/>
+</g></svg></div>
+<div class="modes"><div class="tabs" id="cases" role="group" aria-label="Experiment">
+<button aria-pressed="true">Variable speed</button><button aria-pressed="false">Single speed</button><button aria-pressed="false">Persistent lift</button></div><div class="eyebrow">Trial 001 / 300 &nbsp; · &nbsp; Recorded replay</div></div>
+<div class="lab"><section>
+<div class="row"><h2>Sink polar</h2><div class="key"><span><i class="ref"></i>True curve</span><span><i></i>Estimate</span><span><i class="dot"></i>Readings</span></div></div>
+<svg id="plot" role="img" aria-label="Still-air sink rate against airspeed"></svg>
+<div class="ctrl"><button class="play" id="play">Play</button><input id="pos" type="range" min="0" max="35" value="35" aria-label="Replay progress"><output id="time" for="pos"></output></div>
+</section>
+<aside>
+<div><small>Estimation method</small><div class="tabs" id="methods" role="group" aria-label="Method"><button aria-pressed="false">KF</button><button aria-pressed="true">EKF</button><button aria-pressed="false">UKF</button></div></div>
+<div><small>Curve error · trial 001</small><div class="metric" id="error"></div><div class="sub">RMSE across 32 test speeds. Lower is better.</div></div>
+<div><h3 id="name"></h3><div id="readings"></div></div>
+<div id="note"><h3 id="why"></h3><p id="detail"></p></div>
+</aside></div>
+<article id="results"><div class="row"><h2>Across 300 paired trials</h2><small id="caseName"></small></div>
+<p>Each trial uses the same readings for all three methods. Error columns summarize final curve RMSE in cm/s. The replay above shows only the first trial.</p>
+<div class="table"><table><thead><tr><th>Method</th><th>Mean</th><th>Median</th><th>90th pct.</th><th>NIS</th><th>NEES</th></tr></thead><tbody id="stats"></tbody></table></div>
+<p id="delta"></p><p id="finding"></p>
+</article>
+<details><summary>What is the filter estimating?</summary>
+<p>The polar describes a sailplane’s rate of descent in still air. At a known speed, the synthetic instrument reads that rate minus rising air, plus noise. The dots are the readings available so far. The dashed curve is withheld during estimation.</p>
+<p>The KF estimates two coefficients directly. The EKF and UKF use the logarithms of the minimum sink rate and its corresponding speed. The observation becomes nonlinear in these coordinates. All three estimate the surrounding vertical air speed as a third variable.</p>
+<p>NIS compares the measurement residual with its predicted variance. NEES compares the estimated state with synthetic truth in each filter’s coordinates. Their nominal reference means are 1 and 3. Correlation and model approximations limit this comparison.</p>
+<p>Replay frames are saved after every five scheduled samples. The outdoor scene is an illustration. This study assumes steady glides, constant density and known airspeed. It has no real flight validation and provides no flight guidance.</p>
+</details>
+<footer><span>Pierpaolo Careddu · Glide Lab</span><a href="https://github.com/pier-car/aegis-link/tree/main/glide">Julia / C++20 / Python ↗</a></footer>
+</main>
+<script id="experiment" type="application/json">{"trials":300,"cases":[{"ref":[0.226917,0.51022114],"points":[[33,0.895],[33,0.9016],[33,0.9914],[33,1.1532],[33,null],[33,1.0805],[33,0.9934],[33,1.0745],[33,1.1833],[33,1.2141],[33,1.1582],[33,null],[33,1.2388],[33,1.0488],[33,1.0442],[37,1.0459],[37,1.1211],[37,1.0608],[37,1.1447],[37,1.297],[37,1.2945],[37,1.3281],[37,1.3795],[37,1.3572],[37,1.1588],[37,1.2644],[37,null],[37,1.4157],[37,1.4851],[37,null],[29,1.0738],[29,null],[29,0.7346],[29,0.92],[29,0.6878],[29,0.4816],[29,0.4562],[29,0.612],[29,null],[29,0.5502],[29,0.6669],[29,null],[29,0.6637],[29,null],[29,null],[21,1.2222],[21,0.7621],[21,0.7647],[21,0.5263],[21,0.5173],[21,0.3608],[21,0.4869],[21,0.5786],[21,0.6117],[21,0.4893],[21,0.4839],[21,0.4626],[21,0.4743],[21,0.6071],[21,0.4943],[23,null],[23,null],[23,0.3672],[23,0.187],[23,0.1515],[23,null],[23,null],[23,0.2235],[23,0.3319],[23,null],[23,0.4765],[23,null],[23,0.6835],[23,0.5601],[23,0.5555],[26,null],[26,0.3349],[26,0.4266],[26,0.243],[26,0.253],[26,0.6545],[26,0.5478],[26,0.7912],[26,0.6316],[26,0.6882],[26,0.6889],[26,0.7058],[26,0.9342],[26,null],[26,0.8618],[29,0.5741],[29,0.6968],[29,0.532],[29,null],[29,0.6274],[29,null],[29,0.4241],[29,0.4351],[29,0.2499],[29,0.3043],[29,null],[29,0.4205],[29,0.4181],[29,0.81],[29,0.7203],[33,0.8962],[33,null],[33,0.871],[33,0.9988],[33,0.8814],[33,0.9123],[33,0.8936],[33,0.8445],[33,0.8611],[33,1.0532],[33,null],[33,1.0663],[33,1.0153],[33,1.0111],[33,0.9313],[26,0.8376],[26,0.8145],[26,0.9485],[26,0.6631],[26,0.607],[26,0.5641],[26,0.3962],[26,0.5726],[26,null],[26,0.4813],[26,0.5827],[26,0.62],[26,0.5198],[26,0.6494],[26,0.8328],[21,0.5086],[21,null],[21,0.8574],[21,0.4942],[21,null],[21,0.9749],[21,0.8927],[21,0.9142],[21,null],[21,null],[21,1.0237],[21,1.0676],[21,1.0468],[21,1.0719],[21,0.8755],[37,1.2328],[37,1.3209],[37,1.3413],[37,1.2431],[37,1.4336],[37,1.2569],[37,1.2942],[37,null],[37,1.2922],[37,1.2106],[37,1.4574],[37,1.452],[37,1.4394],[37,1.1702],[37,null],[23,0.5942],[23,0.7965],[23,0.6242],[23,0.7423],[23,0.5962],[23,0.7986],[23,0.864],[23,0.9744],[23,0.9529],[23,0.7178],[23,0.5998],[23,0.7326],[23,0.6058],[23,0.4804],[23,null]],"frames":[[4,4,33,0.18311964,0.51544014,0.18523821,0.51756904,0.18350973,0.51574263,10.0223,9.377,9.9095],[9,9,33,0.19048525,0.52347701,0.19429026,0.52631644,0.19236244,0.52431192,7.7448,6.6647,7.2475],[14,13,33,0.18924355,0.52212215,0.19201977,0.52466821,0.19024226,0.52274448,8.1268,7.3054,7.85],[34,18,37,0.19061203,0.52370865,0.19250485,0.52647135,0.19019721,0.5244351,7.6998,7.0755,7.7507],[39,23,37,0.1925731,0.52506313,0.19536948,0.52770529,0.19322128,0.52580211,7.1494,6.3234,6.9493],[44,26,37,0.2022042,0.53172515,0.20726497,0.53418586,0.20470823,0.53219099,4.4852,3.2004,3.8827],[64,30,29,0.20040232,0.5306266,0.2045502,0.5311092,0.20205393,0.52905303,4.9672,3.9788,4.6757],[69,34,29,0.19655006,0.52000315,0.20024154,0.520885,0.19778234,0.51876345,6.5383,5.6087,6.3283],[74,36,29,0.1972905,0.52203428,0.20107652,0.52285319,0.19859355,0.52070547,6.2312,5.2858,6.0095],[94,41,21,0.19562474,0.53088766,0.20001643,0.52328496,0.19756079,0.52117174,6.0671,5.5081,6.2232],[99,46,21,0.1954432,0.52498313,0.19979707,0.51775588,0.19733946,0.51559805,6.4778,5.9182,6.6435],[104,51,21,0.19529809,0.52032815,0.19964845,0.513162,0.19718937,0.51097626,6.813,6.2609,6.9926],[124,54,23,0.19214743,0.48949153,0.19593061,0.48641297,0.19351166,0.48425013,9.7112,9.0458,9.7744],[129,56,23,0.19202399,0.48809859,0.19579227,0.48521235,0.19337072,0.48301916,9.842,9.167,9.8984],[134,60,23,0.19262485,0.49493692,0.19650759,0.49134447,0.19407579,0.48911526,9.2039,8.5479,9.2841],[154,64,26,0.18694992,0.47445768,0.19014159,0.4737118,0.18780173,0.47154118,12.0418,11.3486,12.0592],[159,69,26,0.18954026,0.48559713,0.19293349,0.48284931,0.19054839,0.48063046,10.6104,10.0138,10.7386],[164,73,26,0.19099465,0.4918712,0.19458819,0.48845242,0.19217514,0.48620093,9.8104,9.2119,9.9454],[184,77,29,0.18648079,0.48471509,0.18939894,0.48238646,0.18707526,0.48015869,11.396,10.8794,11.5904],[189,81,29,0.18168428,0.47523825,0.18458069,0.47453661,0.18233527,0.47233542,13.2215,12.5924,13.2831],[194,85,29,0.18478779,0.4813754,0.18775687,0.47965125,0.1854525,0.47742145,12.0394,11.4674,12.174],[214,89,33,0.18586913,0.4818956,0.18864695,0.48006648,0.18636575,0.47784874,11.7466,11.2274,11.9277],[219,94,33,0.18734794,0.48287014,0.19016336,0.48080384,0.18784558,0.47858597,11.3268,10.8163,11.5253],[224,98,33,0.1876135,0.48304515,0.19047274,0.48089812,0.18817903,0.47869393,11.2514,10.7366,11.4389],[244,103,26,0.18704325,0.48488687,0.18988401,0.4825884,0.18760289,0.48036166,11.2508,10.7504,11.4512],[249,107,26,0.18608618,0.4792036,0.18883258,0.47768516,0.18656599,0.47546641,11.8935,11.36,12.057],[254,112,26,0.18706026,0.48497074,0.18991161,0.48274922,0.1876251,0.48049995,11.2407,10.7321,11.4358],[274,115,21,0.18772309,0.47768982,0.19091395,0.4743842,0.18860803,0.47217324,11.6204,11.1173,11.823],[279,118,21,0.18716067,0.4908197,0.19052539,0.48581727,0.18822569,0.48354315,10.7918,10.3622,11.0706],[284,123,21,0.18685559,0.49810973,0.19016506,0.49308889,0.18787181,0.49078546,10.3411,9.9183,10.6263],[304,128,37,0.19522614,0.49567078,0.19907742,0.48972372,0.19678983,0.48741987,8.5364,8.0613,8.7694],[309,132,37,0.19380095,0.49574786,0.19712618,0.49021872,0.19493637,0.48788428,8.8676,8.4845,9.1715],[314,136,37,0.19577155,0.49564688,0.19912899,0.49007049,0.19696219,0.48773328,8.4092,8.0237,8.7057],[334,141,23,0.19645102,0.49076893,0.19992751,0.48504119,0.19775412,0.48269641,8.6033,8.2083,8.8929],[339,146,23,0.19645249,0.49673144,0.20000833,0.49068973,0.19783342,0.48832531,8.1702,7.7711,8.4571],[344,150,23,0.19644467,0.48939556,0.19986653,0.48405567,0.19769415,0.48172671,8.7054,8.2961,8.9793]],"stats":[[4.69936,4.16183,8.53949,0.99884,2.94976],[4.68137,4.11048,8.82419,0.99887,3.066],[4.64652,4.02261,8.70613,0.98436,3.01987]],"delta":[-0.017993916450267166,-0.10701421874171994,0.06950195665862928]},{"ref":[0.226917,0.51022114],"points":[[26,0.6483],[26,0.6549],[26,0.7447],[26,0.9065],[26,null],[26,0.8338],[26,0.7467],[26,0.8278],[26,0.9366],[26,0.9674],[26,0.9115],[26,null],[26,0.9921],[26,0.8021],[26,0.7975],[26,0.5632],[26,0.6384],[26,0.5781],[26,0.662],[26,0.8143],[26,0.8118],[26,0.8454],[26,0.8968],[26,0.8745],[26,0.6761],[26,0.7817],[26,null],[26,0.9329],[26,1.0023],[26,null],[26,0.9934],[26,null],[26,0.6542],[26,0.8396],[26,0.6074],[26,0.4012],[26,0.3758],[26,0.5316],[26,null],[26,0.4699],[26,0.5865],[26,null],[26,0.5834],[26,null],[26,null],[26,1.2698],[26,0.8097],[26,0.8123],[26,0.574],[26,0.5649],[26,0.4084],[26,0.5346],[26,0.6262],[26,0.6593],[26,0.5369],[26,0.5316],[26,0.5102],[26,0.5219],[26,0.6547],[26,0.5419],[26,null],[26,null],[26,0.4092],[26,0.229],[26,0.1936],[26,null],[26,null],[26,0.2655],[26,0.3739],[26,null],[26,0.5185],[26,null],[26,0.7255],[26,0.6021],[26,0.5975],[26,null],[26,0.3349],[26,0.4266],[26,0.243],[26,0.253],[26,0.6545],[26,0.5478],[26,0.7912],[26,0.6316],[26,0.6882],[26,0.6889],[26,0.7058],[26,0.9342],[26,null],[26,0.8618],[26,0.4937],[26,0.6165],[26,0.4516],[26,null],[26,0.547],[26,null],[26,0.3437],[26,0.3547],[26,0.1695],[26,0.2239],[26,null],[26,0.3401],[26,0.3377],[26,0.7297],[26,0.64],[26,0.6495],[26,null],[26,0.6243],[26,0.7521],[26,0.6347],[26,0.6656],[26,0.6469],[26,0.5978],[26,0.6144],[26,0.8065],[26,null],[26,0.8196],[26,0.7686],[26,0.7644],[26,0.6846],[26,0.8376],[26,0.8145],[26,0.9485],[26,0.6631],[26,0.607],[26,0.5641],[26,0.3962],[26,0.5726],[26,null],[26,0.4813],[26,0.5827],[26,0.62],[26,0.5198],[26,0.6494],[26,0.8328],[26,0.5562],[26,null],[26,0.905],[26,0.5418],[26,null],[26,1.0225],[26,0.9403],[26,0.9618],[26,null],[26,null],[26,1.0714],[26,1.1152],[26,1.0944],[26,1.1195],[26,0.9231],[26,0.7501],[26,0.8382],[26,0.8586],[26,0.7604],[26,0.9509],[26,0.7742],[26,0.8115],[26,null],[26,0.8095],[26,0.7279],[26,0.9747],[26,0.9692],[26,0.9567],[26,0.6875],[26,null],[26,0.6362],[26,0.8385],[26,0.6662],[26,0.7843],[26,0.6382],[26,0.8406],[26,0.906],[26,1.0164],[26,0.9949],[26,0.7598],[26,0.6418],[26,0.7746],[26,0.6478],[26,0.5224],[26,null]],"frames":[[4,4,26,0.17362376,0.50880944,0.1739955,0.50993065,0.1732803,0.50836375,12.726,12.5606,12.8382],[9,9,26,0.17802305,0.51792795,0.17874625,0.51980818,0.17794365,0.51796814,11.0617,10.7642,11.0778],[14,13,26,0.17679627,0.51538516,0.1772366,0.51685542,0.17641237,0.51499903,11.5241,11.3203,11.6413],[34,18,26,0.17481517,0.51127889,0.17506395,0.51258538,0.17395069,0.51017889,12.2737,12.1253,12.5542],[39,23,26,0.17544122,0.51257653,0.17589766,0.51426214,0.17478481,0.51184321,12.0365,11.8133,12.2422],[44,26,26,0.18131047,0.52474185,0.18225296,0.5273618,0.18101462,0.52457016,9.8306,9.4372,9.9119],[64,30,26,0.18119272,0.52449779,0.18078218,0.52541746,0.17945402,0.52244574,9.8745,9.9113,10.4211],[69,34,26,0.17573049,0.5131761,0.17577919,0.51453706,0.17441368,0.51156653,11.927,11.8227,12.3491],[74,36,26,0.17688238,0.51556365,0.17691832,0.51697106,0.17551687,0.51390753,11.4916,11.3879,11.9277],[94,41,26,0.18049046,0.5230422,0.17797347,0.52118979,0.17654251,0.51799818,10.1364,10.855,11.4076],[99,46,26,0.17891846,0.51978388,0.176539,0.51811658,0.17507984,0.51488333,10.7251,11.4005,11.9649],[104,51,26,0.17773766,0.5173364,0.17539097,0.51571819,0.17391203,0.51246033,11.1691,11.8345,12.4068],[124,54,26,0.16692755,0.49493004,0.166061,0.49502048,0.16457621,0.49187312,15.2833,15.482,16.0566],[129,56,26,0.16663345,0.49432045,0.16582348,0.49450796,0.16431276,0.49130627,15.3961,15.5745,16.1593],[134,60,26,0.1694625,0.50018428,0.16842284,0.50022205,0.16687881,0.49691507,14.3125,14.5561,15.1545],[154,64,26,0.16040131,0.48140295,0.16047846,0.48270376,0.15895872,0.47954126,17.7929,17.6811,18.2679],[159,69,26,0.16549091,0.49195229,0.16469088,0.49229665,0.16312198,0.4889784,15.8345,15.9994,16.6068],[164,73,26,0.16840151,0.49798516,0.16739853,0.49822077,0.16579272,0.49479119,14.7185,14.9394,15.5617],[184,77,26,0.1640122,0.48888732,0.16335214,0.48948892,0.16174943,0.48611064,16.4027,16.516,17.1363],[189,81,26,0.15870556,0.47788812,0.15897577,0.47951431,0.1574076,0.47624994,18.4469,18.2658,18.8719],[194,85,26,0.16221052,0.48515293,0.16195971,0.4862588,0.16034652,0.48286652,17.0959,17.076,17.7006],[214,89,26,0.1622405,0.48521507,0.16200426,0.48641935,0.160369,0.48297776,17.0844,17.054,17.6873],[219,94,26,0.16313439,0.48706787,0.16279396,0.48820267,0.16113519,0.48470252,16.7403,16.7398,17.3824],[224,98,26,0.16321198,0.48722868,0.1628952,0.48841885,0.16123928,0.48492408,16.7105,16.7004,17.3419],[244,103,26,0.16423607,0.48935134,0.16382659,0.49055292,0.16214669,0.4869962,16.3166,16.3279,16.979],[249,107,26,0.16208848,0.48489998,0.1619633,0.48636424,0.16029148,0.48283661,17.1429,17.0676,17.7158],[254,112,26,0.16451378,0.48992697,0.164136,0.49122419,0.16242726,0.48760006,16.2099,16.2069,16.8695],[274,115,26,0.1634933,0.48781178,0.16289365,0.48887591,0.16119908,0.48529108,16.6023,16.6681,17.3252],[279,118,26,0.16721288,0.49552146,0.1662045,0.49637478,0.16447138,0.49268009,15.1739,15.3523,16.0241],[284,123,26,0.16946645,0.50019249,0.16844883,0.50120051,0.16669753,0.49745084,14.311,14.4814,15.1596],[304,128,26,0.1711459,0.50367352,0.17013242,0.5048866,0.16834464,0.50105106,13.6696,13.8252,14.5165],[309,132,26,0.17028654,0.50189229,0.16926441,0.50307127,0.1674903,0.49926875,13.9976,14.1573,14.844],[314,136,26,0.17104539,0.50346518,0.16998236,0.50468,0.16820533,0.50086696,13.7079,13.8751,14.5624],[334,141,26,0.17071151,0.50277313,0.16959716,0.50401702,0.16781463,0.50019664,13.8353,14.0125,14.702],[339,146,26,0.17263057,0.50675083,0.17153733,0.50817729,0.16973654,0.50430918,13.1038,13.2641,13.9592],[344,150,26,0.17053037,0.50239769,0.16951459,0.50376616,0.16773067,0.49994255,13.9045,14.0496,14.7397]],"stats":[[5.97389,5.01023,11.38121,0.99847,2.94571],[5.97625,5.09914,11.25334,0.99845,3.04519],[5.92084,4.99182,11.31455,0.9827,2.9946]],"delta":[0.0023600652440500802,-0.09460551330987232,0.09633240622864915]},{"ref":[0.226917,0.51022114],"points":[[33,0.715],[33,0.7216],[33,0.8114],[33,0.9732],[33,null],[33,0.9005],[33,0.8134],[33,0.8945],[33,1.0033],[33,1.0341],[33,0.9782],[33,null],[33,1.0588],[33,0.8688],[33,0.8642],[37,0.8659],[37,0.9411],[37,0.8808],[37,0.9647],[37,1.117],[37,1.1145],[37,1.1481],[37,1.1995],[37,1.1772],[37,0.9788],[37,1.0844],[37,null],[37,1.2357],[37,1.3051],[37,null],[29,0.8938],[29,null],[29,0.5546],[29,0.74],[29,0.5078],[29,0.3016],[29,0.2762],[29,0.432],[29,null],[29,0.3702],[29,0.4869],[29,null],[29,0.4837],[29,null],[29,null],[21,1.0422],[21,0.5821],[21,0.5847],[21,0.3463],[21,0.3373],[21,0.1808],[21,0.3069],[21,0.3986],[21,0.4317],[21,0.3093],[21,0.3039],[21,0.2826],[21,0.2943],[21,0.4271],[21,0.3143],[23,null],[23,null],[23,0.1872],[23,0.007],[23,-0.0285],[23,null],[23,null],[23,0.0435],[23,0.1519],[23,null],[23,0.2965],[23,null],[23,0.5035],[23,0.3801],[23,0.3755],[26,null],[26,0.1549],[26,0.2466],[26,0.063],[26,0.073],[26,0.4745],[26,0.3678],[26,0.6112],[26,0.4516],[26,0.5082],[26,0.5089],[26,0.5258],[26,0.7542],[26,null],[26,0.6818],[29,0.3941],[29,0.5168],[29,0.352],[29,null],[29,0.4474],[29,null],[29,0.2441],[29,0.2551],[29,0.0699],[29,0.1243],[29,null],[29,0.2405],[29,0.2381],[29,0.63],[29,0.5403],[33,0.7162],[33,null],[33,0.691],[33,0.8188],[33,0.7014],[33,0.7323],[33,0.7136],[33,0.6645],[33,0.6811],[33,0.8732],[33,null],[33,0.8863],[33,0.8353],[33,0.8311],[33,0.7513],[26,0.6576],[26,0.6345],[26,0.7685],[26,0.4831],[26,0.427],[26,0.3841],[26,0.2162],[26,0.3926],[26,null],[26,0.3013],[26,0.4027],[26,0.44],[26,0.3398],[26,0.4694],[26,0.6528],[21,0.3286],[21,null],[21,0.6774],[21,0.3142],[21,null],[21,0.7949],[21,0.7127],[21,0.7342],[21,null],[21,null],[21,0.8437],[21,0.8876],[21,0.8668],[21,0.8919],[21,0.6955],[37,1.0528],[37,1.1409],[37,1.1613],[37,1.0631],[37,1.2536],[37,1.0769],[37,1.1142],[37,null],[37,1.1122],[37,1.0306],[37,1.2774],[37,1.272],[37,1.2594],[37,0.9902],[37,null],[23,0.4142],[23,0.6165],[23,0.4442],[23,0.5623],[23,0.4162],[23,0.6186],[23,0.684],[23,0.7944],[23,0.7729],[23,0.5378],[23,0.4198],[23,0.5526],[23,0.4258],[23,0.3004],[23,null]],"frames":[[4,4,33,0.16702142,0.49787481,0.16731406,0.49909239,0.16577429,0.49751536,15.0531,14.8981,15.3737],[9,9,33,0.17208149,0.50339603,0.17248847,0.50492882,0.1707948,0.50319349,13.4673,13.264,13.7862],[14,13,33,0.1691651,0.50021386,0.16916449,0.50165508,0.16757142,0.49998537,14.3809,14.28,14.7744],[34,18,37,0.16606199,0.49916862,0.16573344,0.50107415,0.1637375,0.49924692,15.1893,15.1334,15.7343],[39,23,37,0.16713111,0.49990635,0.16726611,0.50192577,0.16538087,0.50020134,14.8842,14.7108,15.2781],[44,26,37,0.17613364,0.50613357,0.17675068,0.50848451,0.17452522,0.50662809,12.3166,12.0075,12.6633],[64,30,29,0.17273234,0.49760587,0.1728617,0.49902191,0.17069823,0.49709223,13.7198,13.5893,14.2377],[69,34,29,0.16835903,0.48555016,0.16876522,0.48833544,0.16664006,0.48635671,15.6139,15.318,15.9623],[74,36,29,0.16879311,0.48674092,0.16917576,0.48940722,0.16703409,0.48740011,15.4258,15.1443,15.7944],[94,41,21,0.16729716,0.48465347,0.16817112,0.48200436,0.16605358,0.47999006,15.9294,15.9138,16.5596],[99,46,21,0.16704584,0.47650272,0.16783368,0.47520991,0.1657149,0.47316481,16.5783,16.4865,17.1353],[104,51,21,0.166834,0.46970701,0.16756387,0.46935067,0.16544434,0.46728717,17.1244,16.9786,17.6292],[124,54,23,0.16310002,0.43332638,0.16355807,0.44158392,0.16148231,0.43955799,20.7105,19.9817,20.6196],[129,56,23,0.16286514,0.43066994,0.16329909,0.43951831,0.16122262,0.43747131,20.9661,20.1975,20.8371],[134,60,23,0.16330461,0.43567137,0.16377107,0.44320955,0.16168695,0.44113271,20.4858,19.8098,20.4536],[154,64,26,0.15665206,0.41173105,0.15741026,0.4249131,0.15541694,0.42290292,23.8514,22.6747,23.2919],[159,69,26,0.15900673,0.42185514,0.15951944,0.43199945,0.15749041,0.42994259,22.5337,21.6472,22.2764],[164,73,26,0.16023864,0.42716949,0.16068806,0.43603006,0.15863798,0.43394273,21.8438,21.0705,21.707],[184,77,29,0.15457555,0.41814377,0.15535531,0.42887939,0.15338964,0.42682104,23.8483,22.8556,23.4702],[189,81,29,0.14948869,0.40809327,0.15116401,0.42135453,0.14926546,0.41932974,25.7963,24.4022,24.9986],[194,85,29,0.1523173,0.41368679,0.15348325,0.42548892,0.15153934,0.42343099,24.7127,23.5486,24.158],[214,89,33,0.15257858,0.41382847,0.15341867,0.42559792,0.15148556,0.42354312,24.641,23.5555,24.1622],[219,94,33,0.1538264,0.41465102,0.15441879,0.42625841,0.15245606,0.42419584,24.2877,23.272,23.8861],[224,98,33,0.1538725,0.4146814,0.15445007,0.42625545,0.15250378,0.42420283,24.2747,23.2649,23.8744],[244,103,26,0.15315293,0.41290266,0.15377865,0.42451194,0.15184385,0.42244756,24.5774,23.5532,24.161],[249,107,26,0.15207754,0.40651762,0.15272019,0.41976656,0.15079978,0.41771294,25.313,24.1586,24.7621],[254,112,26,0.15293101,0.41157067,0.15353788,0.42344032,0.15160186,0.42135851,24.7302,23.6903,24.2996],[274,115,21,0.15392256,0.40024124,0.15438599,0.41306229,0.15243023,0.41102249,25.3626,24.2779,24.8885],[279,118,21,0.15339492,0.41255322,0.1543244,0.42158361,0.15237188,0.41949305,24.5475,23.6467,24.2606],[284,123,21,0.15314682,0.41848135,0.1542279,0.42611391,0.15227869,0.42400174,24.1561,23.3275,23.9422],[304,128,37,0.16269171,0.41551595,0.16297952,0.42374345,0.16093812,0.42166545,22.1581,21.4645,22.0979],[309,132,37,0.16130855,0.41559083,0.1614035,0.42397407,0.1594391,0.42187916,22.474,21.8142,22.4311],[314,136,37,0.16331089,0.41548823,0.16317685,0.42402438,0.16122068,0.42193119,22.0163,21.3972,22.0119],[334,141,23,0.16458824,0.40606025,0.16430426,0.41583935,0.16233037,0.41375783,22.4425,21.7587,22.3764],[339,146,23,0.16458917,0.41129156,0.16449115,0.41968232,0.16251488,0.41758645,22.0407,21.4218,22.0413],[344,150,23,0.16458074,0.40338403,0.1641742,0.4138908,0.16220227,0.41182224,22.6501,21.9379,22.5541]],"stats":[[14.15428,14.24751,20.30751,1.01433,6.76278],[12.68029,12.43267,18.90995,1.01749,5.94149],[13.19396,13.02502,19.42509,1.00567,6.1626]],"delta":[-1.4739883784172094,-1.622691250805033,-1.33267934366122]}]}</script>
+<script>
+const $=id=>document.getElementById(id);
+const exp=JSON.parse($('experiment').textContent);
+const methodNames=['Linear Kalman filter','Extended Kalman filter','Unscented Kalman filter'];
+const notes=[
+['Different speeds reveal the curve','Six airspeeds reveal how sink changes across the range. Vertical air motion still scatters the observations.','The interval includes zero. These trials give no clear advantage to the EKF over the linear model.'],
+['One speed leaves a blind spot','At 26 m/s we observe only one point on the polar. Even a long record cannot identify both curve coefficients without prior assumptions.','The two coefficients cannot be separated from these data alone. The prior shapes predictions away from 26 m/s.'],
+['Lift can look like lower drag','Here the air rises by an extra 0.18 m/s. The filters assume zero mean air motion, so they can attribute some of the lift to the sailplane.','The EKF has lower average error than the KF here, yet all three degrade. NIS stays near 1 while NEES rises above 3. A plausible residual can hide state bias.']];
+let model=1, mode=0, timer=null;
+const buttons=id=>[...$(id).querySelectorAll('button')];
+function plot(c,f,n){
+ const width=$('plot').parentElement.clientWidth;
+ const W=width<480?340:620,H=width<480?247:276,L=W===340?36:43;
+ const X=v=>L+(v-20)*(W-L-14)/18,Y=y=>H-38-(y+.2)*(H-62)/2.2;
+ let s='<g font-family="system-ui,sans-serif" font-size="11" fill="#506875">';
+ const txt=(x,y,t,a='middle')=>'<text x="'+x+'" y="'+y+'" text-anchor="'+a+'">'+t+'</text>';
+ s+=txt(0,12,'Sink rate (m/s) · positive down','start');
+ for(let i=0;i<5;i++){
+  const y=Y(i/2);
+  s+='<path stroke="#dce5e5" d="M'+L+' '+y+'H'+(W-14)+'"/>'+txt(L-7,y+4,(i/2).toFixed(1),'end');
+ }
+ for(let i=21;i<=37;i+=4)s+=txt(X(i),H-22,i);
+ s+=txt(W/2,H-3,'Airspeed (m/s)');
+ for(const [v,z] of c.points.slice(0,n))if(z!==null)s+='<circle cx="'+X(v)+'" cy="'+Y(z)+'" r="2.7" fill="#da7823" opacity=".52"/>';
+ function path(a,b,style){
+  let d='';
+  for(let i=0;i<=100;i++){
+   const v=21+i*.16,r=v/23;
+   d+=(i?'L':'M')+X(v).toFixed(2)+' '+Y(a*r**3+b/r).toFixed(2);
+  }
+  return '<path d="'+d+'" fill="none" '+style+'/>';
+ }
+ s+=path(f[3+model*2],f[4+model*2],'stroke="#058476" stroke-width="3.2"');
+ s+=path(...c.ref,'stroke="#193345" stroke-width="2" stroke-dasharray="6 4"');
+ $('plot').setAttribute('viewBox','0 0 '+W+' '+H);
+ $('plot').innerHTML=s+'</g>';
+}
+function paint(){
+ const c=exp.cases[mode], k=+$('pos').value, f=c.frames[k], n=(k+1)*5;
+ plot(c,f,n);
+ $('time').textContent=f[0]+' / 344 s';
+ $('error').innerHTML=f[9+model].toFixed(2)+' <span>cm/s</span>';
+ $('readings').textContent=f[1]+' of '+n+' readings · speed '+f[2]+' m/s';
+ $('pos').setAttribute('aria-valuetext',f[0]+' seconds');
+}
+function render(){
+ for(const [id,index] of [['cases',mode],['methods',model]])
+   buttons(id).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===index)));
+ const c=exp.cases[mode];
+ $('caseName').textContent=buttons('cases')[mode].textContent;
+ $('name').textContent=methodNames[model];
+ [$('why').textContent,$('detail').textContent,$('finding').textContent]=notes[mode];
+ $('stats').innerHTML=c.stats.map((row,i)=>'<tr class="'+(i===model?'active':'')+'"><th scope="row">'+['KF','EKF','UKF'][i]+'</th>'+row.map(v=>'<td>'+v.toFixed(2)+'</td>').join('')+'</tr>').join('');
+ const [d,lo,hi]=c.delta.map(v=>v.toFixed(3));
+ $('delta').textContent='Mean difference (EKF − KF) '+d+' cm/s · 95% paired bootstrap interval ['+lo+', '+hi+'] cm/s';
+ paint();
+}
+function pause(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+buttons('methods').forEach((b,i)=>b.onclick=()=>{model=i;render()});
+buttons('cases').forEach((b,i)=>b.onclick=()=>{mode=i;render()});
+$('pos').oninput=()=>{pause();paint()};
+$('play').onclick=()=>{
+ if(timer!==null){pause();return}
+ if(+$('pos').value===35)$('pos').value=0;
+ $('play').textContent='Pause';paint();
+ timer=setInterval(()=>{$('pos').stepUp();paint();if(+$('pos').value===35)pause()},330);
+};
+window.addEventListener('resize',paint);render();
+</script></html>
