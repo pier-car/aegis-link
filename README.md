@@ -29,7 +29,7 @@ The [browser check](tools/check_workbench.py) captures inputs before the update,
 
 [**Explore the sailplane data**](https://pier-car.github.io/aegis-link/glide/) · [Equations, code and validation](glide/README.md)
 
-How much can a change in the air bias our estimate of a sailplane’s performance? I compared a linear KF, an extended Kalman filter and an unscented Kalman filter on 300 paired synthetic trials per condition. In the nominal case the EKF and KF were nearly tied. An unmodeled upward current more than doubled the EKF’s mean curve error. This independent study estimates a still-air sink curve from onboard measurements. The flight reconstruction demo above continues to use its original linear filter.
+Can rising air make a sailplane look more efficient than it is? I compared a linear KF, an extended Kalman filter and an unscented Kalman filter on **10,000 paired synthetic trials per condition**, then repeated the study with **100,000 fresh draws per condition**. In the main study, unmodeled lift raised the EKF’s mean curve error from 4.75 to 12.74 cm/s while its measurement residuals still looked plausible. The interactive chart shows how the estimates change with sample size. Glide Lab estimates a still-air sink curve. The flight reconstruction demo above continues to use its original linear filter.
 
 ## Which version am I looking at?
 
