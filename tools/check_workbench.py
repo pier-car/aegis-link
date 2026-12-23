@@ -1,8 +1,8 @@
 """Reproduce the README table in Chromium with the standalone HTML and default controls."""
 import math
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
@@ -62,6 +62,40 @@ def chart(raw, filtered):
     plt.close(fig)
 
 
+def check_history(page):
+    """The timeline describes recorded decisions, even if the 3-sigma band is wide."""
+    assert page.evaluate("""() => {
+        const times = [1, 2, 3, 4, 5, 6];
+        const accepted = [NaN, 0, NaN, NaN, 2, NaN];
+        const rejected = [NaN, NaN, 7, 8, NaN, 9];
+        const gap = gateHistory(times, accepted, rejected);
+        return gap.last === 4 && gap.gaps.length === 2 &&
+               gap.longest.start === 2 && gap.longest.end === 3 &&
+               gap.longest.resumed === 5 && gap.open.start === 5 &&
+               gap.open.resumed === null;
+    }""")
+    # Use a display fixture to check units, the warning and a subsequent acceptance.
+    assert page.evaluate("""() => {
+        const previous = S;
+        try {
+            S = {...previous, T: [1,2,3], t: 3, ended: false,
+                 d2ok: [NaN,NaN,NaN], d2rej: [NaN,7,8]};
+            const el = id => document.getElementById(id);
+            if (renderHistory() !== 'rejected' || !el('historyNow').textContent.includes('2 consecutive')) return false;
+            S.T.push(4); S.t=4; S.d2ok.push(0); S.d2rej.push(NaN);
+            if (renderHistory() !== 'accepted' || !el('historyNote').textContent.includes('4.00 s')) return false;
+            // Keep the full set of recorded samples when drawing all metric tiles.
+            S = {...previous, rmseN: 1, rmseSum: 1200**2, rawSum: .08**2};
+            updateTiles();
+            return el('t_rmse').textContent === '1.20 km / 8.00 cm' &&
+                   el('t_rmse').classList.contains('badc') && distanceLabel(32) === '32.00 m';
+        } finally {
+            S = previous;
+            updateTiles();
+        }
+    }""")
+
+
 def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"))
@@ -81,6 +115,7 @@ def main():
                   "%.1f%%" % (100*(1-math.sqrt(run["sum"]/run["rawSum"]))))
             if seed == 668181 and "--chart" in sys.argv:
                 chart(run["raw"], run["filtered"])
+        check_history(page)
         page.select_option("#selClock", "37")
         assert page.evaluate("() => {stepSim(); return S.orch.unmatched===1 && S.orch.matched===0}")
         page.select_option("#selClock", "0")
@@ -91,6 +126,8 @@ def main():
         assert "non-finite" in page.inner_text("#decOut") and "schema_version" in page.inner_text("#decOut")
         page.click("#btnReset")
         assert page.evaluate("S.rmseN === 0 && S.rawSum === 0")
+        assert page.get_attribute("#history", "data-state") == "idle"
+        assert not page.locator("#t_rmse.badc").count()
         page.locator("summary").click()
         for width in (320,390,640,1024,1280):
             page.set_viewport_size({"width":width, "height":800})

@@ -289,6 +289,32 @@ def sweep(page):
                 )
 
 
+def check_replay(page, url):
+    """A button must show the recorded post-fix error at the selected second."""
+    for lang in ("it", "en"):
+        page.goto(f"{url}?example=gps&lang={lang}")
+        assert page.evaluate("idx() === 96 && data.seed === 2 && data.airSeed === 304")
+        buttons = page.locator("#reviewSteps button")
+        assert buttons.count() == 4
+        for i, status in enumerate(("skip", "restart", "accept", "accept")):
+            button = buttons.nth(i)
+            assert button.get_attribute("data-state") == status
+            page.click("#before")
+            assert not page.locator("#reviewSteps [aria-pressed=true]").count()
+            button.click()
+            assert button.get_attribute("aria-pressed") == "true"
+            assert page.evaluate(
+                """k => idx() === k && after && !playing &&
+                   document.querySelector('#reviewSteps [aria-pressed=true] b').textContent
+                    === fmt(data.samples[k].ec[1]) + ' m'""",
+                i + 96,
+            )
+        page.click("#gate")
+        assert page.evaluate("data.airSeed === 304 && $('sampleReview').hidden")
+        page.click("#default")
+        assert page.evaluate("data.airSeed === 303 && idx() === 29 && !data.mixed")
+
+
 def verify_bundle(target, sync):
     begin = "// BEGIN GENERATED FLIGHT MODEL\n"
     end = "// END GENERATED FLIGHT MODEL"
@@ -336,6 +362,7 @@ if __name__ == "__main__":
         validate_regimes(tab)
         if args.sweep:
             sweep(tab)
+        check_replay(tab, target.resolve().as_uri())
         assert not errors, errors
         print(
             "Motion, Jacobian, measurements, predictions, updates and phase scores verified."

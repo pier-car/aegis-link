@@ -120,11 +120,24 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
 .overview h2{font-size:clamp(17px,2vw,22px);letter-spacing:-.02em;text-transform:none;margin-bottom:4px}
 .overview summary{color:#8cdfff}
 .overview .scope a{color:#8cdfff}
-#t_rmse{font-size:15px;color:#50d9b7}
+#t_rmse{font-size:15px;overflow-wrap:anywhere}
+.tile:has(#t_rmse.badc){border-color:#9c4c56}
+#history{scroll-margin-top:76px;margin-bottom:10px;padding:12px 14px;border:1px solid #284860;border-radius:10px;background:#10202e}
+#history[data-state=rejected]{background:#2b1c25;border-color:#82434d}
+#history[data-state=rejected] #historyLabel{color:#ff9799}
+#historyLabel{font-weight:650;font-size:15px;color:#d4e7fa}
+.historyHead,.historyKey{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap}
+.historyHead a{font-size:12px;text-underline-offset:3px}
+#historyNow{font-size:13px;font-variant-numeric:tabular-nums;margin:4px 0;color:#d6e0ea}
+#gateStrip{width:100%;height:8px;margin:9px 0 4px;display:block}
+.historyKey{font-size:11.5px;color:#adbdcc}
+.historyKey b{font-weight:550;color:#ff9799}
+#historyNote{color:#adbdcc;font-size:12px;margin:6px 0 0}
+@media(max-width:600px){#history{padding:10px 11px}.historyHead a{font-size:11.5px}#historyNow{font-size:12px}}
 @media(min-width:601px){.tile:first-child{grid-column:span 2}}
 .bar button.primary{font-variant-emoji:text}
 .notes .cols{grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr))}
-.tile:has(#t_rmse){border-color:#50d9b7}
+
 @media(max-width:980px){
   aside{order:2}
   main{order:1}
@@ -155,7 +168,7 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
 <header>
   <div>
     <h1>AEGIS-LINK <span> / </span> Flight reconstruction</h1>
-    <p>Interactive Kalman filter experiment · JavaScript · synthetic data</p>
+    <p>Linear Kalman filter · 9 states · synthetic data</p>
   </div>
   <div class="chips" aria-live="polite">
     <span class="chip" id="chipState">PAUSED</span>
@@ -170,7 +183,7 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
 
 <section class="card overview" id="overview" aria-labelledby="ovh">
   <h2 id="ovh">Can we reduce position error?</h2>
-  <p class="lead">Press <b>Play</b>. After 10 simulated seconds, compare the two errors in centimetres. The first tile shows <b>filtered / raw</b>. Lower is better.</p>
+  <p class="lead">Press <b>Play</b>. After 10 simulated seconds, compare <b>filtered / raw</b> position error. Each value carries its unit. Lower is better.</p>
   <div class="scope">The linear Kalman filter uses noisy position and velocity. The separate Python infrared model does not feed the filter. <a href="https://github.com/pier-car/aegis-link#verification">Reproduce the results ↗</a></div>
   <details><summary>How it works and what ANEES means</summary>
   <div class="pillars">
@@ -237,6 +250,16 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
 </aside>
 
 <main>
+  <section id="history" aria-label="Measurement history" data-state="idle">
+    <div class="historyHead">
+      <div id="historyLabel" role="status"></div>
+      <a href="./turns/index.html?example=gps">Flight Lab · replay an EKF restart →</a>
+    </div>
+    <div id="historyNow"></div>
+    <canvas id="gateStrip" height="12" aria-hidden="true"></canvas>
+    <div class="historyKey"><span>0 s</span><span>Blue · samples &nbsp; <b>Red · rejected</b></span><span id="historyEnd"></span></div>
+    <p id="historyNote"></p>
+  </section>
   <div class="tiles" id="tiles"></div>
   <button id="extraStats" aria-expanded="false" aria-controls="tiles">More diagnostics</button>
 
@@ -245,8 +268,8 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
       <div class="chead"><h2>Trajectory (drag to rotate)</h2>
         <div class="seg" id="viewSeg"><button data-v="iso" class="on">Iso</button><button data-v="side">Side XZ</button><button data-v="top">Top XY</button></div></div>
       <canvas id="cv3d" height="330" tabindex="0" aria-label="3D trajectory view"></canvas>
-      <div class="legend"><span><i style="border-color:var(--truth)"></i>truth</span><span><i style="border-color:var(--est)"></i>Kalman estimate</span><span><i class="dot" style="background:var(--bad)"></i>gate rejection</span><span id="ext3d"></span></div>
-      <p class="small" style="margin:6px 0 0">At km scale a healthy estimate overlaps truth; use the error panels for sub-metre detail. ENU, z up, metres.</p>
+      <div class="legend"><span><i style="border-color:var(--truth)"></i>truth</span><span><i style="border-color:var(--est)"></i>KF estimate</span><span><i style="border-color:var(--warn)"></i>estimate at rejected samples</span><span><i class="dot" style="background:var(--bad)"></i>gate rejection</span><span id="ext3d"></span></div>
+      <p class="small" style="margin:6px 0 0">The dotted line shows the filter output even through rejected samples. Check the measurement history and the current position error. ENU, z up, metres.</p>
     </section>
     <section class="card"><div class="chead"><h2>Position error vs. 1× / 3× RMS scale</h2><span class="ro" id="ro0"></span></div>
       <canvas id="cv0" height="330" aria-label="Position error chart"></canvas>
@@ -653,10 +676,24 @@ function draw3D(){
   const n=S.tx.length;
   const path=(X,Y,Z,col,w,dash)=>{if(n<2)return;x.strokeStyle=col;x.lineWidth=w;x.setLineDash(dash||[]);x.beginPath();const st=Math.max(1,Math.floor(n/1500));
     for(let i=0;i<n;i+=st){const q=P2(X[i],Y[i],Z[i]);i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1])}const q=P2(X[n-1],Y[n-1],Z[n-1]);x.lineTo(q[0],q[1]);x.stroke();x.setLineDash([])};
-  path(S.tx,S.ty,S.tz,C.truth,2);path(S.ex,S.ey,S.ez,C.est,1.2,[4,3]);
+  path(S.tx,S.ty,S.tz,C.truth,2);
+  // Preserve the original coordinates and visually separate rejected samples.
+  if(n>1){
+    const estPoint=i=>P2(S.ex[i],S.ey[i],S.ez[i]);
+    let start=0;
+    for(let i=1;i<n;i++){
+      const rejected=Number.isFinite(S.d2rej[i]);
+      if(i+1<n&&rejected===Number.isFinite(S.d2rej[i+1]))continue;
+      x.strokeStyle=rejected?C.err:C.est;x.lineWidth=1.5;
+      x.setLineDash(rejected?[3,5]:[5,3]);x.beginPath();x.moveTo(...estPoint(start));
+      for(let j=start+1;j<=i;j++)x.lineTo(...estPoint(j));
+      x.stroke();start=i;
+    }
+    x.setLineDash([]);
+  }
   x.fillStyle=C.bad;for(const r of S.rejX){const q=P2(r[0],r[1],r[2]);x.beginPath();x.arc(q[0],q[1],2,0,6.3);x.fill()}
   if(n){const t=P2(S.tx[n-1],S.ty[n-1],S.tz[n-1]),g=P2(S.tx[n-1],S.ty[n-1],0);x.strokeStyle='#3a4a60';x.setLineDash([2,3]);x.beginPath();x.moveTo(...t);x.lineTo(...g);x.stroke();x.setLineDash([]);
-    x.fillStyle=C.truth;x.beginPath();x.arc(t[0],t[1],4,0,6.3);x.fill();const e=P2(S.ex[n-1],S.ey[n-1],S.ez[n-1]);x.strokeStyle=C.est;x.lineWidth=1.5;x.beginPath();x.arc(e[0],e[1],6,0,6.3);x.stroke()}
+    x.fillStyle=C.truth;x.beginPath();x.arc(t[0],t[1],4,0,6.3);x.fill();const e=P2(S.ex[n-1],S.ey[n-1],S.ez[n-1]);x.strokeStyle=Number.isFinite(S.d2rej[n-1])?C.err:C.est;x.lineWidth=1.5;x.beginPath();x.arc(e[0],e[1],6,0,6.3);x.stroke()}
   document.getElementById('ext3d').textContent='box '+((hi[0]-lo[0])/1000).toFixed(2)+' × '+((hi[1]-lo[1])/1000).toFixed(2)+' × '+((hi[2]-lo[2])/1000).toFixed(2)+' km'}
 
 /* ============================ Tiles, inspector, diagnostics ============================ */
@@ -669,7 +706,80 @@ function verdict(){const n=S.anees.length;if(n<20)return{txt:'warming up',cls:''
   if(a>hi)return{txt:'above reference',cls:'badc',chip:'bad'};
   if(a<lo)return{txt:'below reference',cls:'warnc',chip:'warn'};
   return{txt:'inside reference',cls:'',chip:''}}
+/* Display only. Read the recorded gate decisions, independently of the 3σ scale. */
+function distanceLabel(m){
+  if(!Number.isFinite(m))return '–';
+  if(m>=1000)return (m/1000).toFixed(2)+' km';
+  if(m>=1)return m.toFixed(2)+' m';
+  return (100*m).toFixed(2)+' cm';
+}
+function gateHistory(times,accepted,rejected){
+  let last=-1,open=null,longest=null;
+  const gaps=[];
+  for(let i=0;i<times.length;i++){
+    if(Number.isFinite(rejected[i])){
+      if(!open){
+        open={start:i,end:i,resumed:null};
+        gaps.push(open);
+      }
+      open.end=i;
+      if(!longest||open.end-open.start>longest.end-longest.start)longest=open;
+    }else if(Number.isFinite(accepted[i])){
+      last=i;
+      if(open)open.resumed=times[i];
+      open=null;
+    }else{
+      // Initialization is separate from the acceptance test.
+      open=null;
+      last=-1;
+    }
+  }
+  return {last,open,longest,gaps};
+}
+function renderHistory(){
+  const n=S.T.length;
+  const {last,open,longest,gaps}=gateHistory(S.T,S.d2ok,S.d2rej);
+  const el=id=>document.getElementById(id);
+  const count=g=>g.end-g.start+1;
+  const sec=s=>s.toFixed(2)+' s';
+  const elapsed=g=>S.T[g.end]-(S.T[g.start-1]??0);
+  const label=el('historyLabel'),panel=el('history');
+  const state=!n?'idle':open?'rejected':last<0?'seeded':'accepted';
+  panel.dataset.state=state;
+  const status=!n?'Waiting for measurements':open?
+    (S.ended?'Run ended on a rejection':count(open)>1?'Measurements rejected':'One measurement rejected'):
+    last<0?'Initial sample':S.ended?'Final measurement accepted':'Measurement accepted';
+  if(label.textContent!==status)label.textContent=status;
+  const at=last<0?'No gate acceptance yet':'Last accepted at '+sec(S.T[last]);
+  el('historyNow').textContent=!n?'The strip records every gate decision.':open?
+    at+' · '+count(open).toLocaleString('en-US')+' consecutive rejection'+(count(open)===1?'':'s')+' ('+sec(elapsed(open))+')':
+    at;
+  let note='Red intervals show measurements rejected by the filter.';
+  if(open){
+    note='The 3σ scale can grow even when the estimate is far from the simulated path.';
+    if(S.ended&&count(open)>1)note='The run ended before the filter accepted another measurement.';
+  }else if(longest&&count(longest)>1&&longest.resumed!==null){
+    note='The longest rejection streak lasted '+sec(elapsed(longest))+'. Updates resumed at '+sec(longest.resumed)+'. Earlier errors still count.';
+  }else if(n)note='The 3σ indicator describes uncertainty. It does not certify accuracy.';
+  el('historyNote').textContent=note;
+  el('historyEnd').textContent=sec(S.t);
+  const bar=el('gateStrip'),width=bar.clientWidth||1,ratio=Math.min(2,window.devicePixelRatio||1);
+  const px=Math.ceil(width*ratio);
+  if(bar.width!==px)bar.width=px;
+  const ctx=bar.getContext('2d');
+  ctx.fillStyle=n?'#42759b':'#283a49';
+  ctx.fillRect(0,0,px,bar.height);
+  if(n){
+    for(const g of gaps){
+      const x=px*(S.T[g.start-1]??0)/S.t;
+      ctx.fillStyle='#ff7775';
+      ctx.fillRect(x,0,Math.max(ratio,px*S.T[g.end]/S.t-x),bar.height);
+    }
+  }
+  return state;
+}
 function updateTiles(){
+  const historyState=renderHistory();
   const n=S.T.length,i=n-1;
   document.getElementById('chipT').textContent='t = '+S.t.toFixed(2)+' s';
   const v=verdict(),cv=document.getElementById('chipVerdict');cv.textContent='ANEES: '+v.txt;cv.className='chip '+v.chip;
@@ -677,15 +787,17 @@ function updateTiles(){
   const sp=S.sigP[i],ep=S.errP[i];
   setTile('t',S.t.toFixed(2)+' s',S.ended?'ground impact · track ended':S.kickLeft>0?'manoeuvre active':'');
   setTile('rv',Math.hypot(S.tx[i],S.ty[i],S.tz[i]).toFixed(0)+' m',Math.hypot(S.v[0],S.v[1],S.v[2]).toFixed(1)+' m/s');
-  setTile('ep',fmtVal(ep)+' m',ep>3*sp?'outside 3σ_p':'inside 3σ_p',ep>3*sp?'badc':'good');
-  setTile('sp',fmtVal(sp)+' m','σ_v '+fmtVal(S.sigV[i])+' m/s');
+  setTile('ep',distanceLabel(ep),ep>3*sp?'above 3σ_p scale':'within 3σ_p scale',historyState==='rejected'||ep>3*sp?'badc':'');
+  setTile('sp',distanceLabel(sp),'σ_v '+fmtVal(S.sigV[i])+' m/s');
   const f=S.n3?100*S.nIn3/S.n3:NaN;setTile('in3',isFinite(f)?f.toFixed(1)+' %':'–','empirical · t > 0.5 s');
-  const cm=sum=>(100*Math.sqrt(sum/S.rmseN)).toFixed(2);
-  setTile('rmse',S.rmseN?cm(S.rmseSum)+' / '+cm(S.rawSum)+' cm':'–',S.rmseN?'t > 10 s · n = '+S.rmseN:'needs t > 10 s');
+  const rms=sum=>distanceLabel(Math.sqrt(sum/S.rmseN));
+  const worse=S.rmseN>0&&S.rmseSum>S.rawSum;
+  setTile('rmse',S.rmseN?rms(S.rmseSum)+' / '+rms(S.rawSum):'–',
+    S.rmseN?(worse?'Filtered error is higher · ':'')+'t > 10 s · n = '+S.rmseN:'needs t > 10 s',worse?'badc':'');
   const tot=S.cumRej[n],upd=S.cumUpd[n],rate=upd?100*tot/upd:NaN,exp=S.rrExp[i];
   setTile('rej',tot+' / '+upd,isFinite(rate)?rate.toFixed(2)+' % (ideal '+exp.toFixed(2)+' %)':'',rate>3*exp?'badc':rate>1.6*exp?'warnc':'good');
   setTile('anees',isFinite(S.anees[i])?S.anees[i].toFixed(2):'–',v.txt,v.cls);
-  setTile('mx',fmtVal(S.mxErr)+' m','at t = '+S.mxErrT.toFixed(2)+' s')}
+  setTile('mx',distanceLabel(S.mxErr),'at t = '+S.mxErrT.toFixed(2)+' s')}
 let pktSel='truth';
 function renderPacket(buf,meta){
   const hx=hexOf(buf),o=unpackTrack(buf);let html='';

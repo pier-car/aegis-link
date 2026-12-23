@@ -12,6 +12,8 @@ Press **Play** and leave the controls unchanged. The run takes about 24 seconds 
 
 The first tile lists the **filtered estimate first** and the **raw measurement second**. Smaller is better. Both errors exclude the first ten simulated seconds. The seed fixes the synthetic input. Changing model parameters starts a fresh trial.
 
+The **measurement history** marks rejected readings in red and shows when the filter last accepted one. Amber dashes mark the estimate at rejected samples in the 3D view. An accepted reading alone cannot establish that the estimate is accurate. Compare the current position error with the accumulated RMSE, which keeps the errors from earlier gaps after warm-up. Each number shows its own unit (cm, m or km).
+
 **Why can ANEES show “above reference” at the end?** The position RMSE summarizes distances over the run after warm-up. ANEES checks whether position and velocity errors match the filter’s stated uncertainty over the most recent 100 samples. In the default run the final value is 8.38 against a reference mean of 6. The estimate can be close in centimetres while its uncertainty is too optimistic in that window. Adjacent errors are correlated, so the band is a visual guide.
 
 The table reports **3D position RMSE in the browser model**. The chart above uses complete one-second windows. The table includes every retained sample through the end of each run.
@@ -38,6 +40,10 @@ Follow a light aircraft through six phases including a gentle turn, a tighter tu
 - **Verification.** Run `python tools/check_turns.py` with NumPy, Playwright and Chromium. The [checks](tools/check_turns.py) verify causality, wind drift and the analytic Jacobian. They independently recalculate both estimates using numerical derivatives and a joint measurement update.
 
 **Flight 2** adds correlated acceleration, stronger transient turns, optional innovation gating and a per-regime table. The [technical note](docs/turns/STUDY.md) gives the assumptions, tested commands, 64-flight results and limitations. [Open the regime comparison](https://pier-car.github.io/aegis-link/turns/?scenario=regimes&lang=en&t=66).
+
+[**Step through an EKF restart**](https://pier-car.github.io/aegis-link/turns/?example=gps&lang=en) · [Italiano](https://pier-car.github.io/aegis-link/turns/?example=gps&lang=it)
+
+This example replays one of the 64 simulated civilian flights (GPS seed 2, flight seed 304). Select each timestamp to see the horizontal EKF error after processing that fix. The filter rejects the fix at 96 s (45.2 m), restarts at 97 s (10.1 m), then accepts fixes at 98 s (23.6 m) and 99 s (8.1 m). The first accepted fix actually increases the error relative to the preceding second. This example uses the Flight Lab model. The nine-state browser simulation has a separate linear filter and its own results.
 
 ## Separate experiment · Glide Lab
 

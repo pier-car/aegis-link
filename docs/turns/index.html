@@ -114,6 +114,19 @@ tbody tr.focused,tbody tr.focused th{background:#1b3947}
 .scores{display:none}#compact{display:block;margin:10px 0}#compact>div{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
 #compact>div span{color:var(--dim);font-size:12px}#compact td,#compact th{padding:4px 6px;font-size:12px;width:30%}
 #compact tr th:first-child{text-align:left;width:40%;color:var(--dim);font-weight:500}#compact th{position:static}}
+#sampleReview{border-top:1px solid var(--line);padding:10px 0 2px}
+#sampleReview h3{font-size:14px}
+#sampleReview p{margin:5px 0 0;font-size:13px}
+#reviewSteps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:7px 0}
+#reviewSteps button{background:var(--sub);display:grid;grid-template-columns:1fr auto;justify-items:start;gap:3px 4px;padding:8px 12px;color:var(--dim);text-align:left}
+#reviewSteps b{color:var(--hi);font-size:15px}
+#reviewSteps span{grid-column:span 2;color:var(--mint)}
+#reviewSteps [data-state=skip] span{color:#ff9799}
+#reviewSteps [data-state=restart] span{color:var(--amber)}
+#reviewSteps button[aria-pressed=true]{border-color:#6aafcd;background:#1a3b4e;box-shadow:inset 3px 0 #92cdf7}
+#exampleLink:not([hidden]){display:inline-block;margin-top:12px;color:var(--mint);font-size:13px}
+@media(max-width:740px){#reviewSteps{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+#reviewSteps button{padding:7px 9px;font-size:12px}#reviewSteps b{font-size:13px}}
 </style>
 </head>
 <body>
@@ -153,11 +166,16 @@ tbody tr.focused,tbody tr.focused th{background:#1b3947}
    <input type="range" min="0" max="120" step="1" value="29" id="scrub">
    <select id="speed"><option value=".5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select>
   </div>
+  <section id="sampleReview" hidden aria-labelledby="reviewTitle">
+   <h3 id="reviewTitle"></h3>
+   <div id="reviewSteps"></div>
+   <p id="reviewNote"></p>
+  </section>
   <div id="chapters"></div>
  </section>
 </div>
 <div class="below">
- <article class="card notes"><small class="mint" id="storyTag"></small><h2 id="storyTitle"></h2><p id="story"></p><div id="jumps"></div></article>
+ <article class="card notes"><small class="mint" id="storyTag"></small><h2 id="storyTitle"></h2><p id="story"></p><div id="jumps"></div><a id="exampleLink" href="?example=gps"></a></article>
  <section class="card history">
   <div class="split"><h2 id="chartLabel"></h2><button id="compareAll"></button></div>
   <div class="chartBox"><canvas id="chart" role="img"></canvas></div>
@@ -699,13 +717,40 @@ const btn=id=>[...$(id).querySelectorAll('button')];
 function choose(id,n){btn(id).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===n)))}
 function hint(id,title){$(id).title=title;$(id).setAttribute('aria-label',title)}
 const world=makeWorld(),plane=buildAircraft();
-const mixedStart=options.get('scenario')==='regimes';
-let data=Flight.run(17,9,0,mixedStart,mixedStart&&options.get('gate')!=='0'),view=options.get('view')==='zoom'?2:options.get('view')==='route'?1:0,after=options.get('stage')!=='prior',whole=false;
-let t=options.has('t')&&Number.isFinite(+options.get('t'))?Math.min(120,Math.max(0,Math.round(+options.get('t')))):29;
+// One of the existing 64 paired GPS series. The controls only seek within this flight.
+const gpsReplay=options.get('example')==='gps';
+const mixedStart=gpsReplay||options.get('scenario')==='regimes';
+let data=gpsReplay?Flight.run(2,9,0,true,true,304):Flight.run(17,9,0,mixedStart,mixedStart&&options.get('gate')!=='0');
+let view=options.get('view')==='zoom'?2:options.get('view')==='route'?1:0,after=options.get('stage')!=='prior',whole=false;
+let t=options.has('t')&&Number.isFinite(+options.get('t'))?Math.min(120,Math.max(0,Math.round(+options.get('t')))):(gpsReplay?96:29);
 let playing=false,stamp=0,raf=null,prevFix=-1,previousPart=-1;
 const idx=()=>Math.floor(t+1e-8),part=()=>Flight.chapter(idx());
 const errors=()=>after?'ec':'ep',positions=()=>after?'post':'prior';
 const icon=path=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+path+'"/></svg>';
+function setupReplay(){
+ const selected=data.mixed&&data.gate&&data.seed===2&&data.airSeed===304&&data.sigma===9&&data.wind===0;
+ $('sampleReview').hidden=!selected;
+ $('exampleLink').hidden=selected;
+ $('exampleLink').href='?example=gps&lang='+document.documentElement.lang;
+ set('exampleLink',tr('Rivedi un riavvio dell’EKF →','Replay an EKF restart →'));
+ $('reviewSteps').replaceChildren();
+ if(!selected)return;
+ set('headline',tr('Quando l’EKF riprende a usare il GPS','When GPS updates resume'));
+ set('subtitle',tr('Volo civile simulato. Segui quattro letture e guarda come cambia l’errore dell’EKF.',
+   'A simulated civilian flight. Step through four fixes and watch the EKF error change.'));
+ set('reviewTitle',tr('Errore EKF dopo ogni lettura GPS','EKF error after each GPS fix'));
+ for(const k of [96,97,98,99]){
+   const sample=data.samples[k],status=sample.diagnostics[1];
+   const button=document.createElement('button');
+   button.dataset.state=status.restart?'restart':status.rejected?'skip':'accept';
+   const label=status.restart?tr('Riavvio','Restart'):status.rejected?tr('Lettura scartata','Fix rejected'):tr('Lettura accettata','Fix accepted');
+   button.innerHTML='<time datetime="PT'+k+'S">'+clock(k)+'</time><b>'+fmt(sample.ec[1])+' m</b><span>'+label+'</span>';
+   button.onclick=()=>{stop();after=true;t=k;refresh()};
+   $('reviewSteps').append(button);
+ }
+ set('reviewNote',tr('A 98 s l’EKF accetta di nuovo la misura. L’errore aumenta per un secondo e poi diminuisce.',
+   'At 98 s the EKF accepts a fix again. Its error rises for one second, then falls.'));
+}
 function initialize(){
  document.documentElement.lang=it?'it':'en';
  for(const anchor of document.querySelectorAll('a[href^="../glide/index.html"]'))anchor.href='../glide/index.html?lang='+document.documentElement.lang;
@@ -748,7 +793,7 @@ function initialize(){
  ['Controls','Use space to play or pause and the left and right arrow keys to step between fixes. Select a chapter or a point in the error plot to jump in time.']
  ]);
  $('manual').innerHTML=sections.map(([h,p])=>'<h3>'+h+'</h3><p>'+p+'</p>').join('');
- setPlay();refresh();
+ setupReplay();setPlay();refresh();
 }
 function lesson(){
  const stories=tr([
@@ -931,7 +976,7 @@ function lens(){
  const blocked=sample.diagnostics?.map((q,i)=>q.rejected&&!q.restart?['KF','EKF'][i]:'').filter(Boolean).join(' + ');
  const reset=sample.diagnostics?.map((q,i)=>q.restart?['KF','EKF'][i]:'').filter(Boolean).join(' + ');
  set('focusExplain',after&&reset?reset+tr(' · Nuova stima dalle ultime due letture dopo due scarti consecutivi.',' · Restarted from the last two fixes after two successive rejections.'):after&&blocked?blocked+tr(' · Misura esclusa dal controllo NIS. La stima resta sulla previsione.',' · GPS fix rejected by the NIS gate. Prediction retained.'):comment);
- $('lens').setAttribute('aria-label',comment);
+ $('lens').setAttribute('aria-label',$('focusExplain').textContent);
 }
 function chart(){
  const [c,w,h]=sizes('chart'),margin=30,top=10,bottom=h-22;
@@ -975,6 +1020,7 @@ function show(){
    previousPart=part();choose('chapters',part());set('num','0'+(part()+1));set('phase',labels()[part()]);lesson();
  }
  $('scene').setAttribute('aria-label',(view?tr('Vista dall’alto','Overhead view'):tr('Volo 3D','3D flight'))+' · '+labels()[part()]+' · '+$('bank').textContent);
+ if(!$('sampleReview').hidden)choose('reviewSteps',after?idx()-96:-1);
  lens();chart();
 }
 function regimePanel(){
@@ -1014,7 +1060,7 @@ function regimePanel(){
 function refresh(){
  regimePanel();
  document.querySelector('.scene').classList.toggle('map',view!==0);choose('views',view);choose('timing',after?1:0);$('mapBtn').hidden=!!view;
- set('seedLabel',tr('Serie ','Series ')+data.seed+' · '+tr('120 secondi di volo simulato. Le nuove misure cambiano il rumore GPS. Il vento sposta la rotta al suolo.',
+ set('seedLabel',tr('Serie ','Series ')+data.seed+(data.mixed?' · '+tr('Seed del volo ','Flight seed ')+data.airSeed:'')+' · '+tr('120 secondi di volo simulato. Le nuove misure cambiano il rumore GPS. Il vento sposta la rotta al suolo.',
  '120 seconds of simulated flight. New readings change the GPS noise. Wind changes the ground track.'));
  // The inset uses the same scale before and after each fix and throughout the replay.
  const largest=Math.max(...data.samples.flatMap(s=>[...s.prior,...s.post].filter(Boolean)
@@ -1040,10 +1086,10 @@ function toggle(){
  if(t>=120){t=0;show()}
  playing=true;setPlay();stamp=performance.now();raf=requestAnimationFrame(frame);
 }
-function changeSim(seed){
+function changeSim(seed,airSeed=data.airSeed){
  seek(idx());
  const isMixed=$('scenario').value==='mixed';
- data=Flight.run(seed,parseFloat($('noise').value),Number($('wind').value),isMixed,isMixed&&$('gate').checked);
+ data=Flight.run(seed,parseFloat($('noise').value),Number($('wind').value),isMixed,isMixed&&$('gate').checked,airSeed);
  initialize();
 }
 $('lang').onclick=()=>{seek(idx());it=!it;initialize()};
@@ -1062,13 +1108,13 @@ $('chart').onclick=ev=>{
 $('scenario').onchange=()=>{
  const mixed=$('scenario').value==='mixed';
  $('gate').checked=mixed;t=mixed?63:29;
- changeSim(data.seed);
+ changeSim(data.seed,303);
 };
 $('gate').onchange=()=>changeSim(data.seed);
 $('noise').onchange=$('wind').onchange=()=>changeSim(data.seed);
 $('redraw').onclick=()=>changeSim(data.seed+1);
 $('default').onclick=()=>{
- $('scenario').selectedIndex=0;$('gate').checked=false;$('noise').selectedIndex=1;$('wind').selectedIndex=0;$('speed').value='2';t=29;view=0;whole=false;after=true;changeSim(17);
+ $('scenario').selectedIndex=0;$('gate').checked=false;$('noise').selectedIndex=1;$('wind').selectedIndex=0;$('speed').value='2';t=29;view=0;whole=false;after=true;changeSim(17,303);
 };
 btn('timing').forEach((b,i)=>b.onclick=()=>{stop();t=idx();after=!!i;refresh()});
 btn('views').forEach((b,i)=>b.onclick=()=>{view=i;refresh()});
