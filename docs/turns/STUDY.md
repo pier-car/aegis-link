@@ -67,10 +67,12 @@ The report uses GPS seeds 1–64 and acceleration seeds 303–366 with a separat
 | Regime | Fixes | KF RMSE | EKF RMSE | KF NEES | EKF NEES | KF NIS | EKF NIS | Restarts KF / EKF |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Uniform | 2,624 | 9.545 | 9.407 | 2.869 | 3.065 | 2.149 | 1.822 | 8 / 0 |
-| Roll | 384 | 11.103 | 8.822 | 5.109 | 2.765 | 2.938 | 1.605 | 0 / 0 |
+| Roll | 384 | 11.103 | 8.822 | 5.109 | 2.765 | 2.892 | 1.605 | 0 / 0 |
 | CT | 1,216 | 13.228 | 9.180 | 8.730 | 2.693 | 4.040 | 1.709 | 3 / 0 |
-| Singer | 1,600 | 8.327 | 9.152 | 2.319 | 2.564 | 1.698 | 1.637 | 0 / 0 |
+| Singer | 1,600 | 8.327 | 9.152 | 2.319 | 2.564 | 1.679 | 1.637 | 0 / 0 |
 | Transient | 1,792 | 13.685 | 12.327 | 13.867 | 10.959 | 4.073 | 3.200 | 16 / 10 |
+
+The [offline table audit](../../tests/offline_vv/README.md) checks these values against the recorded output. The two NIS columns use the innovation scores. The separate position-only NEES values describe state errors.
 
 **Why the gate deserves attention.** Without the gate, transient RMSE was 12.686 m for KF and 11.314 m for EKF. Enabling the gate made both worse in this experiment without injected outliers. The synthetic outlier is tested separately. The transients also show overconfidence in both full states, even where an estimate is closer on average.
 
