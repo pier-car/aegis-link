@@ -5,7 +5,32 @@ for the simulated aircraft's own GPS. It also checks the binary layout of
 the existing shared header and a few independent arithmetic examples.
 It runs without a network connection, a live data source or a running simulator.
 
-## Run the checks
+## Verify the full report
+
+From the repository root, use a C++20 compiler and the
+[Flight Lab prerequisites](../../docs/turns/STUDY.md#reproduce-the-results).
+Use the first command for a terminal summary or the second for a JSON report.
+
+```bash
+python -B tests/offline_vv/verify.py
+python -B tests/offline_vv/verify.py --json > audit.json
+```
+
+The runner loads the offline audit tests via discovery from `tests/`, compiles
+the ABI translation unit and runs the existing 64-flight study in an offline
+browser. It compares all ten gated rows with the archive at their three-decimal
+precision. The two language layouts also exercise the time controls, the map
+and the regime selection. Set `CXX` or `CHROMIUM` to select a compiler or browser.
+
+A failed check returns a nonzero exit code. JSON goes to standard output and
+test messages go to standard error. Check `status` before using `published_rows`.
+The two NIS values corrected in the report are covered by regression tests.
+The `unavailable` list names quantities absent from the source table.
+Identical checksums refer to identical files. The numerical comparison uses
+the displayed precision. Python's optimized mode disables assertions, so the
+runner rejects it.
+
+## Run only the local arithmetic and ABI checks
 
 Use the repository root with a C++20 compiler, Python 3.11+ and NumPy.
 
@@ -18,8 +43,8 @@ The translation unit checks the existing header's offset assertions, the
 128-byte size, 64-byte alignment, schema, array types and trailing padding.
 It emits no executable. This checks the build host's layout only.
 
-The numerical examples use fixed, read-only covariance matrices. They check
-symmetry before Cholesky factorization, verify two quadratic forms against
+The numerical examples use real, read-only covariance matrices. They check
+relative symmetry before Cholesky factorization, verify two quadratic forms against
 exact values (5 and 14/3) and pool distances of 5, 0 and 12 into an RMSE of
 13/√3. A singular positive semidefinite matrix fails this strict positive
 definiteness check. No fixture is read from or passed to a filter.
@@ -38,7 +63,7 @@ from 2 through 120 must occur once per flight. The 64 flights contribute
 times, false alarms or the longest consecutive run of rejections. An
 unavailable metric has no numeric value here.
 
-## Reproduce the archived data
+## Inspect the raw browser output separately
 
 Use the [Flight Lab prerequisites](../../docs/turns/STUDY.md#reproduce-the-results)
 with Chromium and Playwright installed. The recorded environment used Python

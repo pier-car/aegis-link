@@ -7,6 +7,11 @@ from pathlib import Path
 
 import numpy as np
 
+if __package__:
+    from .verify import verify_section
+else:
+    from verify import verify_section
+
 HERE = Path(__file__).resolve().parent
 STUDY = HERE.parents[1] / "docs" / "turns" / "STUDY.md"
 REGIMES = ("Uniform", "Roll", "CT", "Singer", "Transient")
@@ -14,12 +19,17 @@ REGIMES = ("Uniform", "Roll", "CT", "Singer", "Transient")
 
 def checked_llt(matrix):
     """Strict positive definiteness for the small real-valued test fixtures."""
+    matrix = np.asarray(matrix)
+    if matrix.dtype.kind not in "iuf":
+        raise ValueError("expected real numeric entries")
     if matrix.ndim != 2 or not matrix.size or matrix.shape[0] != matrix.shape[1]:
         raise ValueError("expected a nonempty square matrix")
+    matrix = matrix.astype(np.float64, copy=False)
     if not np.isfinite(matrix).all():
         raise ValueError("nonfinite entry")
     # LAPACK may read just one triangle. Check the original two halves first.
-    if not np.allclose(matrix, matrix.T, rtol=1e-12, atol=1e-14):
+    # A fixed absolute floor would hide asymmetry in very small units.
+    if not np.allclose(matrix, matrix.T, rtol=1e-12, atol=0.0):
         raise ValueError("asymmetric matrix")
     return np.linalg.cholesky(matrix)
 
@@ -40,9 +50,25 @@ class NumericalExamples(unittest.TestCase):
                 scaled = np.linalg.solve(lower, residual)
                 self.assertAlmostEqual(float(scaled @ scaled), expected, places=12)
 
+    def test_scale_and_dtype(self):
+        for factor in (1e-20, 1.0, 1e20):
+            with self.subTest(factor=factor):
+                valid = factor * np.array([[4.0, 1.0], [1.0, 3.0]])
+                lower = checked_llt(valid)
+                np.testing.assert_allclose(lower @ lower.T, valid, rtol=1e-12, atol=0)
+                valid[1, 0] = 0.0
+                with self.assertRaisesRegex(ValueError, "asymmetric"):
+                    checked_llt(valid)
+        for dtype in (np.int32, np.float16, np.float32, np.float64):
+            sample = np.eye(2, dtype=dtype)
+            np.testing.assert_array_equal(checked_llt(sample), sample)
+
     def test_invalid_inputs(self):
         for entries, error in (
             ([[1, 2]], "square"),
+            ([[2, 1j], [1j, 2]], "real numeric"),
+            ([["1", "0"], ["0", "1"]], "real numeric"),
+            ([[True]], "real numeric"),
             (np.empty((0, 0)), "square"),
             ([[2, 100], [0, 2]], "asymmetric"),
             ([[1, 0], [0, np.nan]], "nonfinite"),
@@ -52,7 +78,7 @@ class NumericalExamples(unittest.TestCase):
                 self.subTest(entries=entries),
                 self.assertRaisesRegex(ValueError, error),
             ):
-                checked_llt(np.asarray(entries, dtype=float))
+                checked_llt(entries)
 
     def test_singular_and_indefinite_are_distinct_from_spd(self):
         for entries in ([[1, 1], [1, 1]], [[1, 2], [2, 1]]):
@@ -73,6 +99,25 @@ class NumericalExamples(unittest.TestCase):
 
 
 class PublishedStudy(unittest.TestCase):
+    def test_archive_comparison_fails_closed(self):
+        capture = (HERE / "flight_lab.txt").read_text(encoding="utf-8")
+        end = "Motion, Jacobian, measurements, predictions, updates and phase scores verified."
+        good = "Earlier checks\n" + capture + end
+        rows = verify_section(good.replace("   ", " "), capture)
+        self.assertEqual(len(rows), 10)
+        values = {(r["regime"], r["model"]): r["nis"] for r in rows}
+        self.assertEqual(values["Roll", "KF"], 2.892)
+        self.assertEqual(values["Singer", "KF"], 1.679)
+        for bad in (
+            good.replace("2.892", "2.938"),
+            good.replace("1.679", "1.698"),
+            good.replace("Gate True", "Gate False"),
+            good.replace(end, ""),
+            capture + good,
+        ):
+            with self.assertRaises(ValueError):
+                verify_section(bad, capture)
+
     def table(self, second_column):
         lines = STUDY.read_text(encoding="utf-8").splitlines()
         prefix = f"| Regime | {second_column} |"
@@ -146,9 +191,7 @@ class PublishedStudy(unittest.TestCase):
                 metrics = [row[k] for k in ("RMSE", "NEES", "NIS") for row in pair]
                 resets = " / ".join(row["resets"] for row in pair)
                 expected = [regime, f"{n:,}", *metrics, resets]
-                self.assertEqual(
-                    cells, expected, f"Check the {regime} row against flight_lab.txt"
-                )
+                self.assertEqual(cells, expected)
 
 
 if __name__ == "__main__":

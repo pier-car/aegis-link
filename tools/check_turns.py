@@ -315,6 +315,47 @@ def check_replay(page, url):
         assert page.evaluate("data.airSeed === 303 && idx() === 29 && !data.mixed")
 
 
+def check_controls(page, url):
+    """Both layouts show the same phase, timing and selection as the chart."""
+    for width, lang, rows, title in (
+        (390, "it", "#compact", "Rollio"),
+        (1280, "en", "#regimeBody", "Roll"),
+    ):
+        page.set_viewport_size({"width": width, "height": 850})
+        page.goto(f"{url}?scenario=regimes&lang={lang}&view=zoom&stage=prior&t=18")
+        assert page.evaluate("!after && idx()===18")
+        button = page.locator(rows + " button").nth(1)
+        button.click()
+        assert button.get_attribute("aria-current") == "true"
+        assert page.locator("#phase").inner_text() == title
+        assert page.locator("#after").get_attribute("aria-pressed") == "true"
+        assert "16–40 s" in page.locator("#scoreLine").inner_text()
+        assert page.evaluate(
+            "after && idx()===18 && document.documentElement.scrollWidth <= innerWidth"
+        )
+        # No movement relative to a fixed observation between two 1 Hz fixes.
+        assert page.evaluate("""() => {
+            const frame = () => $('scene').toDataURL();
+            const start = frame();
+            t = 18.75; show();
+            const held = frame() === start;
+            seek(19);
+            return held && frame() !== start;
+        }""")
+        assert (
+            page.locator(rows + " button").nth(2).get_attribute("aria-current")
+            == "true"
+        )
+        page.click("#compareAll")
+        assert "2–120 s" in page.locator("#scoreLine").inner_text()
+        chart = page.locator("#chart")
+        for key, second in (("Home", "0"), ("ArrowRight", "1"), ("End", "120")):
+            chart.press(key)
+            assert chart.get_attribute("aria-valuenow") == second
+            assert page.locator("#scrub").input_value() == second
+        assert page.locator("#next").is_disabled()
+
+
 def verify_bundle(target, sync):
     begin = "// BEGIN GENERATED FLIGHT MODEL\n"
     end = "// END GENERATED FLIGHT MODEL"
@@ -335,6 +376,10 @@ def verify_bundle(target, sync):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit(
+            "Verification requires Python assertions. Remove -O and PYTHONOPTIMIZE."
+        )
     default = Path(__file__).resolve().parents[1] / "docs/turns/index.html"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("page", type=Path, default=default, nargs="?")
@@ -354,7 +399,8 @@ if __name__ == "__main__":
             executable_path=os.getenv("CHROMIUM"),
             args=["--disable-gpu", "--disable-software-rasterizer"],
         )
-        tab = browser.new_page()
+        tab = browser.new_page(offline=True)
+        tab.set_default_timeout(10000)
         errors = []
         tab.on("pageerror", lambda e: errors.append(str(e)))
         tab.goto(target.resolve().as_uri())
@@ -363,6 +409,7 @@ if __name__ == "__main__":
         if args.sweep:
             sweep(tab)
         check_replay(tab, target.resolve().as_uri())
+        check_controls(tab, target.resolve().as_uri())
         assert not errors, errors
         print(
             "Motion, Jacobian, measurements, predictions, updates and phase scores verified."

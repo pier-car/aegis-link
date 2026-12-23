@@ -105,6 +105,11 @@ thead th{font-weight:550;color:var(--dim);font-size:12px}th[colspan]{text-align:
 tr th[rowspan]:first-child,tbody th{text-align:left;position:sticky;left:0;background:var(--panel)}
 tbody button{padding:5px 0;background:none;color:var(--hi);border:none}tbody button:hover{color:var(--mint)}
 tbody tr.focused,tbody tr.focused th{background:#1b3947}
+#compact>div.focused button{color:var(--mint);border-color:var(--mint)}
+#compact>div.focused+table{background:#14313c}
+#chart:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+#scoreLine{display:flex;flex-wrap:wrap;gap:4px 15px;align-items:baseline}
+#scoreLine span{flex-basis:100%}#scoreLine b{font-size:14px}
 #gateControl{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--dim);cursor:pointer}#gate{accent-color:var(--mint);height:18px;width:18px}
 @media(max-width:850px){.head{flex-wrap:wrap;gap:10px}.headTools{flex-wrap:wrap}.head p{font-size:13px}.head #howLabel{display:inline}
 #scenario,.head button{font-size:12px;padding:8px}#gateControl{font-size:12px}#diagnostics{padding:15px}.headTools{gap:7px}.head{margin:13px 0}}
@@ -178,7 +183,7 @@ tbody tr.focused,tbody tr.focused th{background:#1b3947}
  <article class="card notes"><small class="mint" id="storyTag"></small><h2 id="storyTitle"></h2><p id="story"></p><div id="jumps"></div><a id="exampleLink" href="?example=gps"></a></article>
  <section class="card history">
   <div class="split"><h2 id="chartLabel"></h2><button id="compareAll"></button></div>
-  <div class="chartBox"><canvas id="chart" role="img"></canvas></div>
+  <div class="chartBox"><canvas id="chart" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="120" aria-describedby="scoreLine"></canvas></div>
   <p id="scoreLine"></p>
  </section>
 </div>
@@ -712,7 +717,10 @@ const tr=(a,b)=>it?a:b;
 const colours=['#ffc05d','#52e0ca','#dfadff'];
 const clock=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 const fmt=(x,n=1)=>it?x.toFixed(n).replace('.',','):x.toFixed(n);
-const labels=()=>data.mixed?tr(['Uniforme','Virata CT','Uscita','Singer','Transitori','Rientro'],['Straight','CT','Roll out','Singer','Transients','Return']):tr(['Rettifilo','A sinistra','Uscita','A destra','Curva a S','Rientro'],['Straight','Left turn','Roll out','Right turn','S-turn','Return']);
+const labels=()=>data.mixed?tr(['Partenza','Virata','Uscita','Singer','Transitori','Rientro'],['Start','Turn','Roll out','Singer','Transients','Return']):tr(['Rettifilo','A sinistra','Uscita','A destra','Curva a S','Rientro'],['Straight','Left turn','Roll out','Right turn','S-turn','Return']);
+// The player has six chapters. The statistics group observations by regime.
+const regimeIds=['Uniform','Roll','CT','Singer','Transient'];
+const regimeTitles=()=>tr(['Uniforme','Rollio','Virata CT','Singer','Transitori'],['Straight','Roll','Steady CT','Singer','Transients']);
 const btn=id=>[...$(id).querySelectorAll('button')];
 function choose(id,n){btn(id).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===n)))}
 function hint(id,title){$(id).title=title;$(id).setAttribute('aria-label',title)}
@@ -771,7 +779,7 @@ function initialize(){
  hint('prev',tr('Misura precedente','Previous fix'));hint('next',tr('Misura successiva','Next fix'));
  hint('scrub',tr('Tempo di volo in secondi','Flight time in seconds'));hint('speed',tr('Velocità di riproduzione','Playback rate'));
  hint('mapBtn',tr('Apri la vista dall’alto','Open the overhead view'));
- hint('chart',tr('Tocca il grafico per andare a un secondo del volo','Select a point on the plot to seek'));
+ hint('chart',tr('Tempo di volo. Tocca il grafico o usa le frecce.','Flight time. Select a point or use the arrow keys.'));
  const shapes=['M12 21V3m-6 6 6-6 6 6','M19 21V12Q19 6 13 6H4m5 5L4 6l5-5','M3 19l7-7q3-3 6-3h5m-5-5 5 5-5 5','M5 21V12Q5 6 11 6h9m-5 5 5-5-5-5','M6 22q-5-9 5-10t4-10m-5 5 5-5 6 3','M3 12h18m-6-6 6 6-6 6'];
  $('chapters').innerHTML=labels().map((name,i)=>'<button>'+icon(shapes[i])+'<span>'+name+'</span></button>').join('');
  btn('chapters').forEach((el,i)=>el.onclick=()=>seek([8,29,45,63,89,113][i]));
@@ -855,7 +863,8 @@ function marker(c,x,y,m,size=4){
 }
 function drawMap(loc,mini){
  const [c,w,h]=sizes(mini?'mini':'scene');
- const margin=mini?8:Math.min(86,h*.235),d=data.path;
+ if(w<32||h<32)return;
+ const margin=mini?8:Math.min(86,h*.235,w*.235),d=data.path;
  const extent=data.extent,sc=Math.min((w-2*margin)/extent.dx,(h-2*margin)/extent.dy);
  const X=e=>w/2+(e-extent.e)*sc,Y=n=>h/2-(n-extent.n)*sc;
  const pt=p=>[X(p[0]),Y(p[1])];
@@ -870,7 +879,7 @@ function drawMap(loc,mini){
    trace(c,[[w-L-20,h-30],[w-L-20,h-25],[w-20,h-25],[w-20,h-30]],'white',1.8);
    text(c,'500 m',w-20-L*.5,h-35,'white','11px monospace');
  }
- const i=Math.round(t*Flight.Hz);
+ const i=mini?Math.round(t*Flight.Hz):idx()*Flight.Hz;
  trace(c,d.slice(i).map(pt),'#f8faff96',mini?1.2:1.6,mini?[2,3]:[5,6]);
  trace(c,d.slice(0,i+1).map(pt),mini?'#eaf6ff':'#fff',mini?1.6:2.6);
  if(!mini){
@@ -889,7 +898,8 @@ function drawMap(loc,mini){
 }
 // North-up close-up, drawn at true distances, with the current GPS fix at the end.
 function detail(loc){
- const [c,w,h]=sizes('scene'), k=idx(),i=Math.floor(t*Flight.Hz);
+ const [c,w,h]=sizes('scene'), k=idx(),i=k*Flight.Hz;
+ if(w<1||h<1)return;
  const z=data.samples[k],r=Math.max(96,...z.ep.filter(Number.isFinite).map(d=>d*1.35),...z.ec.map(d=>d*1.35));
  const scale=Math.min(h*.29,w*.27)/r, x=w*.5, y=h*.53;
  const point=p=>[x+(p[0]-loc[0])*scale,y-(p[1]-loc[1])*scale];
@@ -904,7 +914,7 @@ function detail(loc){
  trace(c,truth,'#fff',2.2);
  for(const a of old)marker(c,...point(a.post[2]),2,3);
  for(let m=0;m<2;m++){
-   const past=old.map(v=>point(v.post[m]));
+   const past=old.map(v=>v[positions()][m]).filter(Boolean).map(point);
    const now=z[positions()][m];
    if(now)past.push(point(now));
    trace(c,past,colours[m],m===0?2.8:2.4,m===0?[6,4]:[]);
@@ -925,7 +935,8 @@ function detail(loc){
 }
 
 function drawScene(){
- const i=t*Flight.Hz,j=Math.floor(i),lo=data.path[j],hi=data.path[Math.min(data.path.length-1,j+1)];
+ // Keep 3D animation smooth. All 2D observations and markers share the same 1 Hz clock.
+ const i=(view===0?t:idx())*Flight.Hz,j=Math.floor(i),lo=data.path[j],hi=data.path[Math.min(data.path.length-1,j+1)];
  const loc=lo.map((v,k)=>v+(hi[k]-v)*(i-j));
  if(view===0){
    const [c,w,h]=sizes('scene'),f=Math.min(.74*w,h*1.52),hor=h*.238;
@@ -941,7 +952,9 @@ function drawScene(){
 }
 function lens(){
  const [c,w,h]=sizes('lens'), sample=data.samples[idx()],center=sample.ref;
- const step=data.grid,scale=(h*.5-13)/(2*step),x=w/2,y=h*.5;
+ if(w<1||h<=26)return;
+ const step=data.grid,scale=(Math.min(w,h)*.5-13)/(2*step),x=w/2,y=h*.5;
+ if(!(scale>0))return;
  const pt=p=>[x+(p[0]-center[0])*scale,y-(p[1]-center[1])*scale];
  const L=scale*step;
  c.fillStyle='#0a1c27';c.beginPath();c.roundRect(0,0,w,h,10);c.fill();
@@ -980,10 +993,15 @@ function lens(){
 }
 function chart(){
  const [c,w,h]=sizes('chart'),margin=30,top=10,bottom=h-22;
- const ch=part(),a=Flight.boundaries[ch],b=Flight.boundaries[ch+1],E=errors();
+ const ch=part(),E=errors();
+ const first=whole?2:Math.max(2,Flight.boundaries[ch]);
+ const last=whole||ch===Flight.boundaries.length-2?120:Flight.boundaries[ch+1]-1;
+ $('chart').setAttribute('aria-valuenow',idx());
+ $('chart').setAttribute('aria-valuetext',clock(idx())+' / 02:00');
  const max=Math.max(...data.samples.slice(2).flatMap(r=>r[E])),height=Math.ceil(max/10)*10;
  const X=k=>margin+(w-margin-12)*k/120,Y=v=>bottom-v*(bottom-top)/height;
- c.fillStyle='#264b56a6';c.fillRect(X(a),top,X(b)-X(a),bottom-top);
+ const left=X(first-.5),right=X(Math.min(120,last+.5));
+ c.fillStyle='#264b56a6';c.fillRect(left,top,right-left,bottom-top);
  for(let i=0;i<=2;i++){
    const v=i*height/2;
    text(c,v+(i===2?' m':''),margin-6,Y(v)+4,'#aac1cc','10px monospace','right');
@@ -998,7 +1016,8 @@ function chart(){
  const stats=Flight.rmse(data,E,whole?-1:ch);
  set('compareAll',whole?tr('Solo fase','This phase'):tr('Intero volo','Whole flight'));
  const when=whole?tr('Volo','Flight'):labels()[ch], how=after?tr('dopo GPS','after GPS'):tr('prima del GPS','before GPS');
- $('scoreLine').innerHTML='RMSE · '+when+' · '+how+' &nbsp; '+stats.map((v,i)=>'<b class="'+['amber','mint','purple'][i]+'">'+['KF','EKF','GPS'][i]+' '+fmt(v)+' m</b>').join(' &nbsp; ');
+ $('scoreLine').innerHTML='<span>RMSE · '+when+' · '+first+'–'+last+' s · '+how+'</span>'+
+   stats.map((v,i)=>'<b class="'+['amber','mint','purple'][i]+'">'+['KF','EKF','GPS'][i]+' '+fmt(v)+' m</b>').join('');
 }
 function setPlay(){
  const word=playing?tr('Pausa','Pause'):t>=120?tr('Rivedi','Replay'):tr('Avvia','Play');
@@ -1010,16 +1029,23 @@ function show(){
  if(idx()===prevFix)return;
  prevFix=idx();
  $('clock').innerHTML=clock(idx())+'<span> / 02:00</span>';
+ let phase=labels()[part()];
  if(data.mixed){
-   const names=['Uniform','Roll','CT','Singer','Transient'];
-   [...$('regimeBody').children].forEach((row,i)=>row.classList.toggle('focused',idx()>=2&&names[i]===Flight.regime(idx())));
+   const current=idx()<2?-1:regimeIds.indexOf(Flight.regime(idx()));
+   phase=current<0?tr('Avvio','Start'):regimeTitles()[current];
+   for(const id of ['regimeBody','compact'])btn(id).forEach((button,j)=>{
+     button.closest('tr,div').classList.toggle('focused',current===j);
+     if(current===j)button.setAttribute('aria-current','true');
+     else button.removeAttribute('aria-current');
+   });
  }
+ set('phase',phase);
  set('stamp',clock(idx())+' · 1 Hz');$('scrub').value=idx();
  $('prev').disabled=idx()===0;$('next').disabled=idx()===120;
  if(part()!==previousPart){
-   previousPart=part();choose('chapters',part());set('num','0'+(part()+1));set('phase',labels()[part()]);lesson();
+   previousPart=part();choose('chapters',part());set('num','0'+(part()+1));lesson();
  }
- $('scene').setAttribute('aria-label',(view?tr('Vista dall’alto','Overhead view'):tr('Volo 3D','3D flight'))+' · '+labels()[part()]+' · '+$('bank').textContent);
+ $('scene').setAttribute('aria-label',(view?tr('Vista dall’alto','Overhead view'):tr('Volo 3D','3D flight'))+' · '+phase+' · '+$('bank').textContent);
  if(!$('sampleReview').hidden)choose('reviewSteps',after?idx()-96:-1);
  lens();chart();
 }
@@ -1034,19 +1060,19 @@ function regimePanel(){
  set('gateText',tr('Scarta misure anomale','Reject outlier fixes'));
  if(!data.mixed)return;
  set('diagTitle',tr('Il confronto per regime','Breakdown by regime'));
- set('diagLead',tr('Risultati dopo il GPS su tutto il volo, esclusi i primi due punti. Il movimento simulato è noto solo al calcolo degli errori. Tocca il nome di una fase per rivederla.',
- 'Results after GPS across the full flight, excluding the first two fixes. The true motion is available only for scoring. Select a regime name to replay it.'));
+ set('diagLead',tr('Risultati dopo il GPS, dai 2 ai 120 s. Ogni riga riunisce i campioni dello stesso regime, anche in capitoli diversi. Tocca un regime per vedere un esempio.',
+ 'Results after GPS from 2 to 120 s. Each row groups all fixes in the same regime across chapters. Select a regime to see an example.'));
  const groups=Flight.breakdown(data);
- const titles=tr(['Uniforme','Rollio','Virata CT','Singer','Transitori'],['Straight','Roll','Steady CT','Singer','Transients']);
+ const titles=regimeTitles();
  const strip=tr('Scarti','Rejected'), reg=tr('Regime','Regime');
  const names=['RMSE (m)','NEES','NEES xy','NIS',strip,tr('Riavvii','Restarts')];
  $('regimeHead').innerHTML='<tr><th rowspan="2">'+reg+'</th><th rowspan="2">N</th><th rowspan="2">GPS (m)</th><th colspan="6" class="amber">KF</th><th colspan="6" class="mint">EKF</th></tr><tr>'+[...names,...names].map(s=>'<th>'+s+'</th>').join('')+'</tr>';
  $('regimeBody').innerHTML=groups.map((g,i)=>'<tr><th><button>'+titles[i]+' ›</button></th><td>'+g.n+'</td><td>'+fmt(g.gps,2)+'</td>'+
   g.stats.map((d,m)=>'<td class="'+(m?'mint':'amber')+'">'+fmt(d.rmse,2)+'</td><td>'+fmt(d.nees,2)+'</td><td>'+fmt(d.posNees,2)+'</td><td>'+fmt(d.nis,2)+'</td><td>'+d.skips+'</td><td>'+d.resets+'</td>').join('')+'</tr>').join('');
  $('compact').innerHTML=groups.map((g,i)=>'<div><button>'+titles[i]+' ›</button><span>N = '+g.n+' · GPS '+fmt(g.gps,2)+' m</span></div><table><thead><tr><th></th><th class="amber">KF</th><th class="mint">EKF</th></tr></thead><tbody>'+['rmse','nees','posNees','nis','skips','resets'].map((key,j)=>'<tr><th>'+names[j]+'</th>'+g.stats.map(v=>'<td>'+fmt(v[key],j<4?2:0)+'</td>').join('')+'</tr>').join('')+'</tbody></table>').join('');
- btn('compact').forEach((el,i)=>el.onclick=()=>btn('regimeBody')[i].click());
- btn('regimeBody').forEach((el,i)=>el.onclick=()=>{
-  seek([8,18,29,66,82][i]);$('scene').scrollIntoView({block:'center'});
+ for(const id of ['regimeBody','compact'])btn(id).forEach((el,i)=>el.onclick=()=>{
+   after=true;choose('timing',1);prevFix=-1;
+   seek([8,18,29,66,82][i]);$('scene').scrollIntoView({block:'center'});
  });
  set('diagText',tr('RMSE misura la distanza tipica in metri. NEES confronta l’errore dello stato con la sua incertezza, con riferimenti 4 per KF e 5 per EKF. NEES xy usa solo la posizione e ha riferimento 2. NIS valuta la sorpresa di ogni misura prima del controllo, anche se scartata. Il suo riferimento è 2. Sono riferimenti teorici, non soglie per giudicare un singolo volo.',
  'RMSE summarizes distance in metres. NEES compares state error with estimated uncertainty, with nominal means of 4 for KF and 5 for EKF. NEES xy uses only position, with a nominal mean of 2. NIS measures how surprising each observation is before gating, including rejected fixes. Its reference mean is 2. These are theoretical guides for a single flight.'));
@@ -1103,7 +1129,14 @@ $('scrub').oninput=()=>seek(Number($('scrub').value));
 $('compareAll').onclick=()=>{whole=!whole;chart()};
 $('chart').onclick=ev=>{
  const r=$('chart').getBoundingClientRect();
- seek(Math.round((ev.clientX-r.left-30)/(r.width-42)*120));
+ if(r.width>42)seek(Math.round((ev.clientX-r.left-30)/(r.width-42)*120));
+};
+$('chart').onkeydown=ev=>{
+ if(ev.altKey||ev.metaKey||ev.ctrlKey)return;
+ const targets={Home:0,End:120,ArrowRight:idx()+1,ArrowLeft:idx()-1,
+   ArrowUp:idx()+1,ArrowDown:idx()-1,PageUp:idx()+10,PageDown:idx()-10};
+ if(!Object.hasOwn(targets,ev.key))return;
+ ev.preventDefault();ev.stopPropagation();seek(targets[ev.key]);
 };
 $('scenario').onchange=()=>{
  const mixed=$('scenario').value==='mixed';
