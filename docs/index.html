@@ -22,6 +22,10 @@ h3{font-size:13px;margin:14px 0 4px}
 .mono{font-family:var(--mono)}
 header{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;padding:14px 0 10px;border-bottom:1px solid var(--line)}
 header p{margin:2px 0 0;color:var(--mut);font-size:12.5px;max-width:760px}
+.flight-nav{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:2px 0 12px}
+.flight-nav a{color:var(--mut);text-decoration:none;font-size:13px;font-weight:600}
+.flight-nav a:first-child{color:#7be8da;background:#112932;border:1px solid #28534f;border-radius:8px;padding:8px 13px}
+.flight-nav a:hover,.flight-nav a:focus-visible{color:white;text-decoration:underline;text-underline-offset:3px}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chip{font:12px var(--mono);padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--mut)}
 .chip.on{color:var(--ok);border-color:#215a42}.chip.warn{color:var(--warn);border-color:#6a4a1c}.chip.bad{color:var(--bad);border-color:#6a2430}
@@ -159,6 +163,10 @@ select{appearance:none;min-height:36px;line-height:1.3;padding:6px 26px 6px 9px;
     <span class="chip" id="chipVerdict" title="Recent error relative to estimated uncertainty. See How it works for details.">filter: –</span>
   </div>
 </header>
+<nav class="flight-nav" aria-label="Other experiments">
+  <a href="./turns/index.html">Flight Lab · Fly through a turn with KF and EKF →</a>
+  <a href="./glide/index.html">Glide Lab · Sailplane Monte Carlo →</a>
+</nav>
 
 <section class="card overview" id="overview" aria-labelledby="ovh">
   <h2 id="ovh">Can we reduce position error?</h2>

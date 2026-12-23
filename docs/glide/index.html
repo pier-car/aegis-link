@@ -90,10 +90,14 @@ aside.card{display:flex;align-items:stretch;gap:12px}.duo{border-top:1px solid v
 #csv{padding:7px 9px;font-size:12px}.actions a{font-size:12px}}
 @media(max-width:380px){.actions a{display:none}nav button,nav button[aria-pressed=true]{font-size:12px}.hero small{font-size:9px}
 th,td{font-size:11px;padding:8px 2px}.compare select{max-width:164px}}
+#flight-link{color:var(--mint);text-decoration:none;border:1px solid #b8d7ce;background:#fff;border-radius:9px;padding:6px 10px;font-size:13px}
+#flight-link:hover{text-decoration:underline}
+@media(max-width:660px){.actions #source{display:none}.actions{gap:7px}.actions #flight-link{display:block;font-size:12px;padding:6px 8px}}
+@media(max-width:375px){header b{font-size:15px;gap:5px}header b svg{width:24px}.actions #flight-link{font-size:11px;padding:6px}#lang{padding:7px}}
 </style>
 <main>
 <header><b><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#13374a"/><path d="M5 18Q10 10 16 15T27 12M6 22Q11 15 16 20T26 17" fill="none" stroke="#92e2d5" stroke-width="2"/></svg>Glide Lab</b>
-<div class="actions"><a href="https://github.com/pier-car/aegis-link/tree/main/glide" id="source"></a><button id="lang"></button></div></header>
+<div class="actions"><a href="https://github.com/pier-car/aegis-link/tree/main/glide" id="source"></a><a id="flight-link" href="../turns/index.html">Flight Lab →</a><button id="lang"></button></div></header>
 <div class="hero"><small id="kicker"></small><h1 id="title"></h1><p id="lead"></p>
 <svg viewBox="0 0 650 240" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 <defs>
@@ -187,6 +191,8 @@ const band=(r,d=3)=>it?'da '+signed(r.lo,d)+' a '+signed(r.hi,d):'['+signed(r.lo
 const labels=()=> {
  const n=fmt(data.trials);
  document.documentElement.lang=it?'it':'en';
+ $('flight-link').href='../turns/index.html?lang='+document.documentElement.lang;
+ set('flight-link',tr('Virate 3D →','3D turns →'));
  const map={
   source:tr('Codice e guida ↗','Methods & code ↗'),lang:tr('English','Italiano'),
   kicker:tr('Dati sintetici · '+n+' prove per scenario','Synthetic data · '+n+' trials per condition'),

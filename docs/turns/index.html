@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AEGIS-LINK · Flight Lab | KF &amp; EKF</title>
+<meta name="description" content="Follow an animated light aircraft through six flight phases. Compare two navigation estimates before and after each simulated GPS fix.">
+<style>
+:root{color-scheme:dark;--bg:#081720;--panel:#10232f;--sub:#0b1c27;--line:#253d4a;--dim:#a4bfce;--hi:#f3f8fa;--mint:#52e0ca;--amber:#ffc05d;--gps:#dfadff;--mono:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',monospace}
+*{box-sizing:border-box}body{margin:0;color:var(--hi);background:var(--bg);font:15px/1.48 system-ui,-apple-system,Arial,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1290px,94%);margin:auto}header,.row,.logo,.nav,.split,.views,.seg,.controls,.flightdata,.stats,.options,.head,.toggles,footer{display:flex;align-items:center;gap:12px}
+header,.split,.head,footer{justify-content:space-between}header{min-height:66px;border-bottom:1px solid var(--line)}
+a{color:inherit;text-underline-offset:4px}button,a,select,input,summary{touch-action:manipulation;cursor:pointer}a:hover{color:var(--mint)}
+button,select{background:var(--panel);border:1px solid var(--line);color:var(--hi);border-radius:9px;padding:9px 13px;font:600 13px/1.3 system-ui,sans-serif}
+button:hover,select:hover{border-color:var(--mint)}button:disabled{opacity:.42;cursor:default}
+button:focus-visible,select:focus-visible,a:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--amber);outline-offset:3px}
+svg,canvas{display:block}button svg{width:19px;height:19px;fill:currentColor}button{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.logo{font-size:15px;font-weight:760;letter-spacing:.045em;gap:10px}.logo b{border-left:1px solid #46616f;color:var(--dim);font-weight:490;letter-spacing:0;padding-left:13px;margin-left:4px}
+.nav{gap:20px}.nav a,footer{font-size:13px;color:var(--dim)}.nav a{text-decoration:none}.nav a:hover,footer a:hover{color:var(--mint)}
+#lang{padding:7px 10px;background:transparent}.head{margin:21px 0 19px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,3vw,40px);line-height:1.13;font-weight:640;letter-spacing:-.05em}h2{font-size:19px;letter-spacing:-.025em;font-weight:650}h3{font-size:15px;font-weight:650}
+p{color:var(--dim);line-height:1.5}.head p{font-size:15px;margin-top:5px}
+.head button{padding:10px 16px}.help{font-size:12px;color:var(--mint);border-radius:50%;border:1.5px solid var(--mint);width:18px;height:18px;line-height:15px}
+small,.mono{font:600 11px/1.4 var(--mono);letter-spacing:.085em;text-transform:uppercase;color:var(--dim)}.mint{color:var(--mint)}.amber{color:var(--amber)}.purple{color:var(--gps)}
+.deck{display:grid;grid-template-columns: minmax(0,1.98fr) minmax(348px,1fr);grid-template-areas:"scene focus" "player player";gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:17px;min-width:0}
+.scene{grid-area:scene;border-radius:17px;position:relative;overflow:hidden;isolation:isolate;min-height:435px;background:#1f5371;border:0}
+#scene{position:absolute;width:100%;height:100%;inset:0;z-index:-2}
+.scene.map:before{background:linear-gradient(180deg,#071d3052,transparent 23%,transparent 73%,#041522b8)}
+.scene:before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#071d3052,transparent 23%,transparent 65%,#041522e6);pointer-events:none;z-index:-1}
+.overlay{position:absolute;top:17px;left:18px;right:18px;gap:5px}
+.badge,.views,.compass{border:1px solid #e6f4ff3b;background:#081c2be0;padding:4px;border-radius:11px}
+.badge{font-size:14px;font-weight:600;display:flex;align-items:center;padding:9px 12px;gap:10px}.badge b{color:var(--mint);font:650 13px var(--mono)}
+.seg,.views{gap:3px}.seg button,.views button{background:transparent;border:0;color:#cbdee9;padding:7px 14px;border-radius:7px;font-size:13px;flex:1;white-space:nowrap}
+.views button[aria-pressed=true]{color:#102a38;background:#f4fafb}.seg button[aria-pressed=true]{color:var(--hi);background:#294958}
+.views button:hover,.seg button:hover{box-shadow:inset 0 0 0 1px #98ccdb}
+.flightdata{position:absolute;bottom:18px;left:22px;gap:clamp(18px,3vw,45px);text-shadow:0 1px 5px #061826}
+.flightdata small{display:block;font-size:11px;color:#dcf4ff}.flightdata b{font-size:23px;font-weight:620;letter-spacing:-.035em}
+#mapBtn{position:absolute;right:17px;bottom:15px;width:144px;height:112px;isolation:isolate;padding:0;overflow:hidden;border:1px solid #d5f1ff75;background:#092332dc;border-radius:12px}
+#mapBtn:hover{border-color:#fff}#mini{width:100%;height:100%}#mapBtn span{position:absolute;right:7px;top:5px;font:11px var(--mono)}
+#mapBtn[hidden]{display:none}
+.focus{grid-area:focus;display:flex;flex-direction:column;padding:17px 18px;gap:10px}
+.focus h2{font-size:18px}.scene.map .flightdata{background:#071d30bb;padding:6px 10px;border-radius:9px}.seg{padding:4px;background:var(--sub);border-radius:10px}
+.lens{height:clamp(158px,13.4vw,197px);flex:auto;position:relative}
+#lens{height:100%;width:100%;position:absolute;inset:0}
+.stats{gap:7px;justify-content:space-between}.stats>div{flex:1;padding-left:10px;border-left:1px solid #33505f}.stats>div:first-child{padding-left:0;border-left:none}
+.stats b{display:block;white-space:nowrap;font-size:21px;font-weight:630;letter-spacing:-.04em}.stats b:empty:after{content:"–"}.stats em{font-size:13px;font-weight:480;font-style:normal}
+.key{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:640}.key i,.mark{display:inline-block;background:currentColor;width:9px;height:9px}.key.ek i{transform:rotate(45deg)}.key.gp i{background:none;width:auto;height:auto;font:bold 17px/10px var(--mono)}.key.gp i:before{content:'×'}
+#focusExplain{font-size:13px;border-top:1px solid var(--line);padding-top:9px;min-height:52px}
+.player{grid-area:player;padding:13px 17px;display:grid;gap:12px}.controls{gap:10px}
+#play{background:var(--mint);color:#082227;min-width:110px;border:0;min-height:40px}
+#play:hover{background:#96fbea}.icon{padding:8px;min-height:37px;min-width:37px}
+#speed{width:74px;padding:9px 6px}
+output{white-space:nowrap;font:650 14px var(--mono)}output span{font-weight:400;color:var(--dim)}input[type=range]{accent-color:var(--mint);flex:1;min-width:0;width:100%;height:30px;margin:0}
+#chapters{display:grid;grid-template-columns:repeat(6,1fr);gap:7px}
+#chapters button{justify-content:flex-start;text-align:left;background:#0b1d28;border-color:transparent;border-radius:8px;padding:9px 11px;font-size:13px;font-weight:550;color:#c3d6e0;gap:9px}
+#chapters button:hover{border-color:#487180}#chapters button[aria-pressed=true]{background:#153942;color:var(--mint);border-color:#2d726f}
+#chapters svg{width:18px;min-width:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.below{margin-top:12px;display:grid;grid-template-columns:1fr 1.98fr;gap:12px}
+.notes,.history,.setup{padding:18px 20px}.notes h2{margin:5px 0 9px;font-size:21px;line-height:1.2}.notes p{font-size:14px;min-height:66px}
+#jumps{display:flex;flex-wrap:wrap;gap:7px;margin-top:15px}
+#jumps button{color:var(--mint);font-size:12px;padding:8px 10px}
+.chartBox{position:relative;height:136px;margin:9px 0}#chart{position:absolute;width:100%;height:100%;touch-action:pan-y;cursor:crosshair}
+#scoreLine{font-size:13px}#scoreLine b{white-space:nowrap}
+#compareAll{border:0;background:none;color:var(--mint);padding:4px 0}.history .split{gap:5px;flex-wrap:wrap}
+.setup{margin-top:12px}.options,.options label,.optionGroup{display:flex;align-items:center;gap:11px;flex-wrap:wrap}.options label{font-size:13px;color:var(--dim)}.options{justify-content:space-between}.optionGroup{gap:16px}
+#seedLabel{font-size:12px}.setup p{font-size:13px;margin-top:9px}
+footer{padding:20px 2px 32px;flex-wrap:wrap}footer .row{flex-wrap:wrap}
+dialog{background:var(--panel);border-radius:18px;color:var(--hi);border:1px solid #335562;max-width:min(94%,680px);padding:0;max-height:88dvh}
+dialog::backdrop{background:#010a12c7;backdrop-filter:blur(5px)}
+dialog .split{position:sticky;top:0;background:var(--panel);padding:14px 22px;border-bottom:1px solid var(--line)}#manual{padding:4px 23px 24px}#manual h3{margin:16px 0 4px;color:var(--mint)}
+#manual p{font-size:14px;line-height:1.6}#manual strong{color:var(--hi)}.hide{display:none!important}
+@media(min-width:1450px){.scene{min-height:485px}}
+@media(max-width:1060px){.scopeLink{display:none}.deck{grid-template-columns:minmax(0,1.55fr) 335px}.focus{padding:14px}
+#mapBtn{width:108px;height:92px}.flightdata{left:16px}.flightdata b{font-size:20px}#chapters button{font-size:12px;padding:9px 6px;gap:5px}.below{grid-template-columns:1fr 1.6fr}
+}
+@media(max-width:810px){main{width:94%}header{min-height:54px}.nav{gap:10px}.nav a{display:none}.head{margin:13px 0}.head p{font-size:14px}
+.deck{grid-template-columns:1fr;grid-template-areas:"scene" "player" "focus";gap:9px}.lens{min-height:165px}.scene{min-height:0;height:clamp(315px,57vw,445px)}
+.below{grid-template-columns:1fr;gap:9px;margin-top:9px}.focus{display:grid;grid-template-areas:"head head" "lens seg" "lens numbers" "lens expl";grid-template-columns:1fr 1fr}
+.focus .split{grid-area:head}.focus .seg{grid-area:seg}.lens{grid-area:lens;height:100%}.focus .stats{grid-area:numbers}.focus p{grid-area:expl}
+#chapters{grid-template-columns:repeat(3,1fr)}#chapters button{padding:8px 12px;gap:9px}.player{padding:12px}
+.controls{gap:7px}#play{min-width:91px}.notes p{min-height:0}.setup{margin-top:9px}
+}
+@media(max-width:660px){.logo{font-size:13px;gap:6px}.logo b{padding-left:8px;font-size:13px}.head p{font-size:13px}.head{align-items:flex-start;gap:8px}.head button{font-size:12px;padding:8px 9px}#howLabel{display:none}
+h1{font-size:29px}.scene{height:clamp(262px,69vw,340px)}.card,.scene{border-radius:13px}
+.overlay{top:10px;left:10px;right:10px}.views,.badge{border-radius:9px}.badge{gap:5px;font-size:12px;padding:8px}.badge b{font-size:11px}
+.views button{padding:5px 8px;font-size:12px}.flightdata{gap:18px;left:13px;bottom:11px}.flightdata small{font-size:9px;letter-spacing:.04em}.flightdata b{font-size:17px}
+#mapBtn{width:73px;height:67px;right:10px;bottom:10px;border-radius:8px}
+.scene.map .flightdata{left:6px;bottom:6px;padding:4px 7px;gap:12px}.scene.map .flightdata b{font-size:14px}.controls{display:grid;grid-template-columns:auto auto auto auto 1fr auto;gap:6px}
+#play{grid-column:1;grid-row:1;min-width:0;padding:7px 10px;font-size:13px}.icon{min-width:31px;min-height:36px;padding:6px}
+#scrub{grid-column:1/-1;grid-row:2;height:24px}output{grid-column:5;grid-row:1;justify-self:center;font-size:13px}output span{display:none}
+#speed{grid-row:1;grid-column:6;width:59px;font-size:12px}#chapters button{padding:7px 4px;justify-content:center;gap:5px;font-size:12px;min-height:36px}
+#chapters svg{width:15px;min-width:13px}.player{gap:6px;padding:9px}
+.focus{display:flex;gap:8px}.lens{height:175px}.focus .stats b{font-size:20px}#focusExplain{min-height:0}.notes,.setup,.history{padding:15px}.notes h2{font-size:19px}
+.options label{justify-content:space-between;flex:1 0 100%}.optionGroup{width:100%;gap:8px}.optionGroup select{min-width:137px}h2{font-size:17px}
+}
+@media(max-width:370px){#chapters svg,.badge b{display:none}.flightdata{gap:12px}.flightdata b{font-size:15px}.flightdata small{font-size:8px}
+.views button{font-size:11px;padding:5px 6px}.badge{gap:4px}#play{padding:8px}.controls{gap:4px}#play span{display:none}.logo b{font-size:12px}.badge{font-size:11px}.seg button{padding:8px 6px;font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div class="logo"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#52e0ca"/><path fill="#09232a" d="M5 24 29 6l-7 24-5-10z"/><path fill="#52e0ca" d="m9 29 15-17-10 15Z"/></svg>AEGIS-LINK <b>Flight Lab</b></div>
+ <div class="nav"><a id="origin" href="../index.html"></a><a href="../glide/index.html">Glide Lab ↗</a><button id="lang">EN</button></div>
+</header>
+<div class="head"><div><h1 id="headline"></h1><p id="subtitle"></p></div><button id="how"><span aria-hidden="true" class="help">?</span> <span id="howLabel"></span></button></div>
+<div class="deck">
+ <div class="scene">
+  <canvas id="scene" role="img"></canvas>
+  <div class="split overlay"><div class="badge"><b id="num"></b><span id="phase"></span></div><div class="views" id="views"><button>3D</button><button id="plan"></button><button>Zoom</button></div></div>
+  <div class="flightdata">
+   <div><small id="bankLabel"></small><b id="bank"></b></div><div><small id="hdgLabel"></small><b id="hdg"></b></div><div><small id="velLabel"></small><b id="vel">151 km/h</b></div>
+  </div>
+  <button id="mapBtn"><canvas id="mini" aria-hidden="true"></canvas><span>N ↑</span></button>
+ </div>
+ <aside class="card focus">
+  <div class="split"><h2 id="focusTitle"></h2><small class="mono" id="stamp"></small></div>
+  <div class="seg" id="timing"><button id="before"></button><button id="after"></button></div>
+  <div class="lens"><canvas id="lens" role="img"></canvas></div>
+  <div class="stats">
+   <div class="amber"><span class="key"><i></i>KF</span><b id="eKF"></b></div>
+   <div class="mint"><span class="key ek"><i></i>EKF</span><b id="eEKF"></b></div>
+   <div class="purple"><span class="key gp"><i></i>GPS</span><b id="eGPS"></b></div>
+  </div>
+  <p id="focusExplain"></p>
+ </aside>
+ <section class="card player">
+  <div class="controls">
+   <button id="play"></button>
+   <button class="icon" id="restart"><svg viewBox="0 0 24 24"><path d="M3 4v7h7L7.1 8.1A6.5 6.5 0 1 1 6 14H3.5a9 9 0 1 0 2-7.5Z"/></svg></button>
+   <button class="icon" id="prev"><svg viewBox="0 0 24 24"><path d="M5 5h2v14H5zM19 5v14L8 12Z"/></svg></button>
+   <button class="icon" id="next"><svg viewBox="0 0 24 24"><path d="M17 5h2v14h-2zM5 5v14l11-7z"/></svg></button>
+   <output id="clock" for="scrub"></output>
+   <input type="range" min="0" max="120" step="1" value="29" id="scrub">
+   <select id="speed"><option value=".5">0.5×</option><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select>
+  </div>
+  <div id="chapters"></div>
+ </section>
+</div>
+<div class="below">
+ <article class="card notes"><small class="mint" id="storyTag"></small><h2 id="storyTitle"></h2><p id="story"></p><div id="jumps"></div></article>
+ <section class="card history">
+  <div class="split"><h2 id="chartLabel"></h2><button id="compareAll"></button></div>
+  <div class="chartBox"><canvas id="chart" role="img"></canvas></div>
+  <p id="scoreLine"></p>
+ </section>
+</div>
+<section class="card setup">
+ <div class="options">
+  <h2 id="experiment"></h2>
+  <div class="optionGroup">
+   <label><span id="noiseLabel"></span><select id="noise"><option>4 m</option><option selected>9 m</option><option>18 m</option></select></label>
+   <label><span id="windLabel"></span><select id="wind"><option id="calm" value="0"></option><option id="east" value="6"></option></select></label>
+  </div>
+  <div class="row"><button id="redraw"></button><button id="default"></button></div>
+ </div>
+ <p id="seedLabel"></p>
+</section>
+<footer><span id="foot"></span><div class="row"><a href="../index.html" id="footOriginal"></a><a href="../glide/index.html">Glide Lab</a><a href="https://github.com/pier-car/aegis-link/tree/main/docs/turns" id="source"></a></div></footer>
+</main>
+<dialog id="guide"><div class="split"><h2 id="guideTitle"></h2><button id="close" class="icon">✕</button></div><div id="manual"></div></dialog>
+<script id="flight-model">
+/*
+ * Civilian flight replay. East, north in m. Heading angles increase clockwise.
+ * The filters have access only to the 1 Hz positions and the sensor noise scale.
+ */
+const Flight = (()=>{
+ const rad=Math.PI/180, V=42, Hz=20, END=120;
+ const boundaries=[0,16,41,53,78,106,120];
+ function bank(t) {
+   // Smooth 3 s roll-in and roll-out. Wings level at each chapter boundary.
+   function hold(first,last,degrees) {
+     const f=Math.min(1,Math.max(0,Math.min(t-first,last-t)/3));
+     return degrees*rad*(1-Math.cos(Math.PI*f))/2;
+   }
+   return hold(16,41,-20)+hold(53,78,32)+hold(78,92,-27)+hold(92,106,27);
+ }
+ function fly(wind){
+   const states=[];
+   let e=0,n=0,h=53*rad;
+   for(let i=0;i<=END*Hz;i++){
+     const t=i/Hz;
+     states.push([e,n,h,bank(t)]);
+     const da=9.81*Math.tan(bank(t+.5/Hz))/V/Hz;
+     e+=(V*Math.sin(h+.5*da)+wind)/Hz;
+     n+=V*Math.cos(h+.5*da)/Hz;
+     h+=da;
+   }
+   return states;
+ }
+ function noisy(path,sigma,seed){
+   let u=seed>>>0;
+   function uniform(){
+     u=(u+0x6d2b79f5)>>>0;
+     let v=Math.imul(u^(u>>>15),1|u);
+     v^=v+Math.imul(v^(v>>>7),61|v);
+     return ((v^(v>>>14))>>>0)+.5;
+   }
+   return Array.from({length:END+1},(_,i)=>{
+     const [x,y]=path[i*Hz], d=sigma*Math.sqrt(-2*Math.log(uniform()/4294967296));
+     const angle=2*Math.PI*uniform()/4294967296;
+     return [x+d*Math.cos(angle),y+d*Math.sin(angle)];
+   });
+ }
+ const matrix=(n,f)=>Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>f(i,j)));
+ const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+ function push(A,P){
+   const T=A.map(row=>P.map(col=>dot(row,col)));
+   return T.map(row=>A.map(col=>dot(row,col)));
+ }
+ // Both models advance by one second. In the EKF the rotation rate is itself estimated.
+ function transition(x){
+   const [e,n,v,u,w]=x;
+   if(x.length===4) return {y:[e+v,n+u,v,u],F:[[1,0,1,0],[0,1,0,1],[0,0,1,0],[0,0,0,1]]};
+   const c=Math.cos(w), s=Math.sin(w);
+   let a,b,da,db;
+   if(Math.abs(w)<.002){
+     a=1-w*w/6+w**4/120; b=w/2-w**3/24+w**5/720;
+     da=-w/3+w**3/30; db=.5-w*w/8+w**4/144;
+   }else{
+     a=s/w; b=(1-c)/w; da=(c-a)/w; db=(s-b)/w;
+   }
+   const y=[e+a*v+b*u,n-b*v+a*u,c*v+s*u,-s*v+c*u,w];
+   const F=[[1,0,a,b,da*v+db*u],[0,1,-b,a,-db*v+da*u],
+     [0,0,c,s,y[3]],[0,0,-s,c,-y[2]],[0,0,0,0,1]];
+   return {y,F};
+ }
+ function estimate(z,sigma,turn,check=null){
+   const d=turn?5:4, r=sigma**2;
+   const out=z.slice(0,2).map(p=>({prior:null,post:p.slice()}));
+   let x=[...z[1],z[1][0]-z[0][0],z[1][1]-z[0][1]];
+   if(turn)x.push(0);
+   let P=matrix(d,(i,j)=>i===4||j===4?(i===j?(3.5*rad)**2:0):
+     (i%2===j%2?r*(i>1&&j>1?2:1):0));
+   // Independent random accelerations held for one interval. Extra rate random walk in the EKF.
+   const Q=matrix(d,(i,j)=>i===4||j===4?(i===j?(1.65*rad)**2:0):
+     (i%2===j%2?2.2**2*(i<2?.5:1)*(j<2?.5:1):0));
+   for(let k=2;k<z.length;k++){
+     const {y,F}=transition(x);
+     const C=push(F,P);
+     P=matrix(d,(i,j)=>C[i][j]+Q[i][j]);
+     x=y;
+     const prior=y.slice(0,2);
+     // Sequential scalar corrections are equivalent to one 2D update for diagonal R.
+     for(let q=0;q<2;q++){
+       const S=P[q][q]+r;
+       const K=P.map(row=>row[q]/S);
+       const innovation=z[k][q]-x[q];
+       x=x.map((v,i)=>v+K[i]*innovation);
+       const J=matrix(d,(i,j)=>Number(i===j)-(j===q?K[i]:0));
+       const cov=push(J,P);
+       P=matrix(d,(i,j)=>.5*(cov[i][j]+cov[j][i])+r*K[i]*K[j]);
+     }
+     if(check)check(x,P,k);
+     out.push({prior,post:x.slice(0,2)});
+   }
+   return out;
+ }
+ function run(seed=17,sigma=9,wind=0){
+   const path=fly(wind),z=noisy(path,sigma,seed);
+   const lin=estimate(z,sigma,false),ext=estimate(z,sigma,true);
+   const samples=z.map((gps,k)=>{
+     const ref=path[k*Hz].slice(0,2);
+     const dist=p=>p&&Math.hypot(p[0]-ref[0],p[1]-ref[1]);
+     const pair=mode=>[lin[k][mode],ext[k][mode],gps];
+     const prior=pair('prior'),post=pair('post');
+     return {ref,prior,post,ep:prior.map(dist),ec:post.map(dist)};
+   });
+   return {seed,sigma,wind,path,samples};
+ }
+ const chapter=t=>boundaries.slice(1,-1).filter(b=>t>=b).length;
+ function rmse(data,stage,ch=-1){
+   const points=data.samples.filter((v,k)=>k>=2&&(ch===-1||chapter(k)===ch));
+   return [0,1,2].map(m=>Math.sqrt(points.reduce((sum,row)=>sum+row[stage][m]**2,0)/points.length));
+ }
+ return {run,bank,fly,noisy,estimate,transition,rmse,rad,Hz,V,END,boundaries,chapter};
+})();
+
+</script>
+<script>
+/* One fictitious coastline, shared by the chase camera and the north-up chart.
+   Software projection keeps the standalone replay usable without a graphics driver. */
+function makeWorld(){
+ const N=1024, step=14, E=840, B=1050;
+ let seed=672;
+ function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+ const rn=Float32Array.from({length:65536},()=>rand()-.5);
+ function noise(x,y){
+   const i=Math.floor(x),j=Math.floor(y), a=x-i,b=y-j;
+   const ix=i&255,jx=(i+1)&255,iy=(j&255)<<8,jy=((j+1)&255)<<8;
+   return (1-b)*((1-a)*rn[iy+ix]+a*rn[iy+jx])+b*((1-a)*rn[jy+ix]+a*rn[jy+jx]);
+ }
+ const tex=document.createElement('canvas'),buf=document.createElement('canvas');
+ tex.width=tex.height=N;
+ const fix=tex.getContext('2d'), pixels=fix.createImageData(N,N), col=pixels.data;
+ const alt=new Float32Array(N*N);
+ const U=x=>(x-E)/step+N*.5, W=y=>(B-y)/step+N*.5;
+ // Hills, headlands and outer islands are drawn once, in local metre coordinates.
+ const land=[[-4000,450,2950,4300],[-1620,1060,1160,450],[-1750,3810,2500,1000],
+   [1900,5560,3700,1800],[4860,2900,1750,3200],[4470,-1850,2600,2110],
+   [1040,-2480,2450,1200],[1820,2810,720,350],[2280,250,460,310],
+   [1410,140,200,290],[200,2970,230,130],[-240,400,310,140]];
+ const lumps=land.map(([x,y,a,b])=>[U(x),W(y),step/a,step/b,Math.min(a,b)]);
+ for(let j=0;j<N;j++)for(let i=0;i<N;i++){
+   let base=-1000;
+   for(let l=0;l<lumps.length;l++){
+     const m=lumps[l], a=(i-m[0])*m[2], b=(j-m[1])*m[3];
+     const h=(1-a*a-b*b)*m[4]*.31;
+     if(h>base)base=h;
+   }
+   const coast=noise(i/40,j/40)*165+noise(i/12,j/12)*75+noise(i/4,j/4)*34+noise(i,j)*13;
+   let h=base+coast;
+   if(h>0)h*=.66+noise(i/95,j/95)*.89+noise(i/19,j/19)*.36;
+   alt[i+j*N]=h;
+ }
+ const clip=x=>Math.min(1,Math.max(0,x));
+ for(let k=0;k<N*N;k++){
+   const h=alt[k],i=k%N,j=k>>10;
+   let r,g,b;
+   if(h<=0){
+     const u=Math.exp(h/81), v=Math.exp(h/14);
+     const d=9*noise(i/51,j/61)+12*noise(i/7,j/11)+12*noise(i/3,j)+6*(rand()-.5);
+     r=17+15*u+98*v+d*.35;g=88+98*u+37*v+d;b=129+58*u+18*v+d;
+     if(h>-5){r+=73;g+=14;b+=19}
+   }else{
+     const slope=((alt[k-1]??h)-(alt[k+1]??h))*.023+((alt[k-N]??h)-(alt[k+N]??h))*.015;
+     const shade=clip(.51-slope*.84+(rand()-.5)*.24+noise(i/9,j/9)*.29);
+     const sand=clip(1-h/21),grass=clip(1-h/360+noise(i/13,j/13));
+     r=34+shade*(135-32*grass)+sand*99;
+     g=65+shade*(94+14*grass)+sand*61;
+     b=58+shade*(71-39*grass)+sand*64;
+   }
+   const p=k*4;
+   col[p]=r;col[p+1]=g;col[p+2]=b;col[p+3]=255;
+ }
+ fix.putImageData(pixels,0,0);
+ const clouds=Array.from({length:30},(_,i)=>[i*.21,.014+rand()*.15,.06+.21*rand(),.12+.30*rand()]);
+ const gc=buf.getContext('2d');
+ let raster,ceiling;
+ function background(c,w,h,loc,yaw,focus,hz){
+   const sky=c.createLinearGradient(0,0,0,hz*1.7);
+   sky.addColorStop(0,'#4196c2');sky.addColorStop(.39,'#86cce1');sky.addColorStop(.60,'#ffecce');sky.addColorStop(1,'#93c4d2');
+   c.fillStyle=sky;c.fillRect(0,0,w,h);
+   const sin=Math.sin(yaw),cos=Math.cos(yaw);
+   const sunX=w/2+Math.tan(1.08-yaw)*focus;
+   if(Math.cos(1.08-yaw)>0){
+     let glow=c.createRadialGradient(sunX,hz*.57,6,sunX,hz*.62,w*.42);
+     glow.addColorStop(0,'#fff6d7ef');glow.addColorStop(.3,'#ffefcc55');glow.addColorStop(1,'#ffd7bc00');
+     c.fillStyle=glow;c.fillRect(0,0,w,h*.4);
+     c.beginPath();c.arc(sunX,hz*.55,h*.036,0,2*Math.PI);c.fillStyle='#fffae7';c.fill();
+   }
+   for(const [a,y,size,opacity] of clouds){
+     if(Math.cos(a-yaw)<.56)continue;
+     const cx=w/2+focus*Math.tan(a-yaw),cy=hz-y*h,sz=size*w;
+     if(cx < -sz || cx>w+sz)continue;
+     c.beginPath();
+     for(let m=-4;m<=4;m++){
+       const R=sz*(.012+.039*Math.cos(m*.34))*(1+.25*Math.sin(a*80+m*2.7));
+       c.moveTo(cx+sz*m/9+R*3,cy);c.ellipse(cx+sz*m/9,cy,R*3,R,0,0,Math.PI*2);
+     }
+     c.globalAlpha=opacity;c.fillStyle='#fff9ef';c.fill();c.globalAlpha=1;
+   }
+   for(let q=0;q<3;q++){
+     c.beginPath();c.moveTo(0,h);
+     for(let i=0;i<=w+3;i+=3){
+       const a=yaw+Math.atan((i-w/2)/focus);
+       const v=.6*Math.sin(a*9+q)+.34*Math.sin(30*a+q*7)+.21*Math.sin(71*a)+.08*Math.sin(125*a);
+       c.lineTo(i,hz+h*(.001+q*.029-.038*v));
+     }
+     c.lineTo(w,h);c.fillStyle=['#7b9da7a1','#7ba8b5cc','#70a6b8'][q];c.fill();
+   }
+   const bw=Math.min(1050,Math.round(w*1.24)),bh=Math.round(bw*h/w);
+   if(buf.width!==bw||buf.height!==bh){
+     buf.width=bw;buf.height=bh;raster=gc.createImageData(bw,bh);ceiling=new Int32Array(bw);
+   }
+   const frame=raster.data;frame.fill(0);ceiling.fill(bh);
+   const X=U(loc[0]),Y=W(loc[1]),f=focus*bw/w, Z=hz*bw/w;
+   for(let dist=300;dist<7800;dist+=Math.max(10,dist*.008)){
+     const per=dist/step, du=cos*per/f, dv=sin*per/f;
+     let tx=X+sin*per-.5*bw*du,ty=Y-cos*per-.5*bw*dv;
+     const fade=Math.min(.99,1-Math.exp(-((dist/4330)**1.85))),gain=1-fade;
+     const factor=f/dist;
+     for(let i=0;i<bw;i++,tx+=du,ty+=dv){
+       if(tx<0||ty<0||tx>=N||ty>=N)continue;
+       const k=(ty|0)*N+(tx|0), z=alt[k];
+       const top=Math.max(0,Math.floor(Z+(480-Math.max(0,z))*factor));
+       if(top>=ceiling[i])continue;
+       const p=k*4;
+       const shine=z<=0&&cos*Math.cos(1.08)+sin*Math.sin(1.08)>.41?
+         Math.max(0,1-Math.abs(i-sunX*bw/w)/(.09*bw))**2*(35+Math.max(0,col[p+1]-86)*2.1)*Math.min(1,dist/2000):0;
+       const r=(col[p]+shine)*gain+140*fade,g=(col[p+1]+shine)*gain+183*fade,b=(col[p+2]+.82*shine)*gain+194*fade;
+       for(let j=top;j<ceiling[i];j++){
+         const m=(i+j*bw)*4;frame[m]=r;frame[m+1]=g;frame[m+2]=b;frame[m+3]=255;
+       }
+       ceiling[i]=top;
+     }
+   }
+   gc.putImageData(raster,0,0);c.drawImage(buf,0,0,w,h);
+ }
+ return {tex,U,W,step,background};
+}
+
+// A small low-wing monoplane, modelled in metres in body coordinates.
+// Right, forward, up. The chase camera stays level as the wing rotates.
+function buildAircraft(){
+ const mesh=[],white=[235,239,233],navy=[21,48,68],red=[246,82,44],glass=[37,86,109],black=[36,46,57];
+ function face(pts,col){mesh.push({pts,col})}
+ function join(a,b,col){
+   for(let i=0;i<a.length;i++){
+     const j=(i+1)%a.length;
+     face([a[i],b[i],b[j],a[j]],typeof col==='function'?col(i):col);
+   }
+ }
+ function fuselage(rings,palette){
+   let last;
+   for(const [j,[y,r,z,h]] of rings.entries()){
+     const ring=Array.from({length:24},(_,i)=>[r*Math.cos(i*Math.PI/12),y,z+h*Math.sin(i*Math.PI/12)]);
+     if(last)join(last,ring,i=>palette(j,i));
+     last=ring;
+   }
+ }
+ fuselage([[-4.32,.014,.20,.02],[-4.16,.11,.21,.15],[-3.4,.17,.22,.21],[-2.2,.27,.15,.34],[-.9,.49,.06,.47],
+  [.15,.61,.03,.53],[1.1,.62,.03,.51],[1.9,.54,.04,.45],[2.65,.43,.09,.38],[3.1,.31,.1,.27],[3.11,.018,.1,.02]],
+  (j,i)=>j<3?red:i===11||i===0?navy:i===12||i===23?red:i>13&&i<22?navy:white);
+ fuselage([[-1.28,.06,.33,.06],[-.81,.39,.39,.24],[-.34,.49,.45,.44],[.1,.51,.45,.52],[.16,.52,.45,.52],
+  [.91,.53,.44,.54],[.98,.52,.45,.53],[1.49,.47,.40,.43],[1.94,.04,.38,.03]],(j,i)=>j===4||j===6||i===5?navy:i===7||i===3?[103,171,192]:glass);
+ fuselage([[3.09,.24,.1,.24],[3.25,.2,.1,.2],[3.47,.01,.1,.01]],()=>red);
+ for(const side of [-1,1]){
+   function wing(parts,shade){
+     let prev;
+     for(const [i,[x,back,front,z,t]] of parts.entries()){
+       let span=front-back;
+       const loop=[[0,0],[.15,.42],[.67,1],[.91,.73],[1,0],[.76,-.38],[.22,-.28]].map(([f,d])=>[x*side,back+f*span,z+d*t]);
+       if(prev)join(prev,loop,k=>shade(i,k));
+       prev=loop;
+     }
+   }
+   wing([[.1,-.72,1.34,-.16,.21],[1.1,-.7,1.3,-.13,.205],[2.9,-.60,1.21,.025,.17],
+     [3.95,-.57,1.09,.11,.13],[4.12,-.56,1.07,.126,.13],[4.26,-.55,1.04,.138,.12],
+     [5.02,-.45,.84,.21,.09],[5.28,-.43,.79,.232,.085],[5.46,-.44,.60,.28,.072],[5.58,-.5,.36,.53,.025],[5.59,-.48,.33,.54,.012]],
+     (i,k)=>i>=7||i===4?red:i===6||i===10?navy:k===0?(i===2||i===3?[152,178,180]:[195,208,206]):white);
+   wing([[0,-4.05,-2.62,.21,.14],[1.25,-4.13,-3.02,.23,.09],[1.77,-4.13,-3.23,.23,.07],[1.92,-4.11,-3.32,.25,.03]],
+     (i,k)=>i===3?red:i===2?navy:k===0?[175,191,197]:white);
+ }
+ let prev;
+ for(const [i,[h,back,front,w]] of [[.23,-4.15,-2.32,.1],[.61,-4.21,-2.87,.083],[.96,-4.27,-3.11,.067],
+    [1.08,-4.29,-3.2,.06],[1.56,-4.38,-3.52,.04],[1.68,-4.37,-3.62,.026],[1.69,-4.34,-3.64,.008]].entries()){
+   const poly=[[0,back,h],[w,back*.5+front*.5,h],[0,front,h],[-w,back*.5+front*.5,h]];
+   if(prev)join(prev,poly,i===3||i===6?white:i===2?navy:red);
+   prev=poly;
+ }
+ return function draw(c,w,h,loc,f,hor,cam){
+   const tilt=loc[3], ca=Math.cos(cam),sa=Math.sin(cam),cb=Math.cos(tilt),sb=Math.sin(tilt);
+   const depth=f*11/Math.min(w*.55,h*1.12), elev=Math.atan((h*.52-hor)/f);
+   const up=Math.sin(elev),fw=Math.cos(elev);
+   function point([x,y,z]){
+     const bx=cb*x+sb*z,bz=cb*z-sb*x;
+     const right=ca*bx-sa*y,ahead=sa*bx+ca*y;
+     const Z=depth+fw*ahead-up*bz;
+     return [w/2+right*f/Z,h*.52-(up*ahead+fw*bz)*f/Z,Z];
+   }
+   const visible=[];
+   for(const m of mesh){
+     const poly=m.pts.map(point);
+     let z=0;for(const p of poly)z+=p[2];
+     visible.push([z/poly.length,poly,m]);
+   }
+   visible.sort((a,b)=>b[0]-a[0]);
+   c.lineJoin='round';c.lineWidth=.68;
+   for(const [,p,m] of visible){
+     const [a,b,d]=m.pts, v=b.map((t,i)=>t-a[i]),u=d.map((t,i)=>t-a[i]);
+     const x=v[1]*u[2]-v[2]*u[1],y=v[2]*u[0]-v[0]*u[2],z=v[0]*u[1]-v[1]*u[0];
+     let nx=x*cb+z*sb,nz=z*cb-x*sb;
+     const norm=Math.sqrt(x*x+y*y+z*z)||1;
+     const sideSign=((p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[2][0]-p[0][0])*(p[1][1]-p[0][1]))<0?1:-1;
+     const s=1.08-loc[2],light=sideSign*(nx*.52*Math.sin(s)+y*.52*Math.cos(s)+nz*.855)/norm;
+     const lum=.69+.42*Math.max(0,light)+.07*sideSign*nz/norm;
+     c.fillStyle=c.strokeStyle='rgb('+m.col.map((v,i)=>Math.round(v*lum+(i===2?14:3))).join(',')+')';
+     c.beginPath();c.moveTo(p[0][0],p[0][1]);
+     for(let i=1;i<p.length;i++)c.lineTo(p[i][0],p[i][1]);
+     c.closePath();c.fill();c.stroke();
+   }
+   for(const side of [-1,1]){
+     const pos=point([side*5.58,.20,.52]);
+     c.fillStyle=side>0?'#62f9af':'#ffb39e';
+     c.beginPath();c.arc(pos[0],pos[1],1.7,0,Math.PI*2);c.fill();
+   }
+ };
+}
+
+'use strict';
+const $=id=>document.getElementById(id);
+const set=(id,v)=>$(id).textContent=v;
+const options=new URLSearchParams(location.search);
+let it=options.has('lang')?options.get('lang')!=='en':navigator.language.startsWith('it');
+const tr=(a,b)=>it?a:b;
+const colours=['#ffc05d','#52e0ca','#dfadff'];
+const clock=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
+const fmt=(x,n=1)=>it?x.toFixed(n).replace('.',','):x.toFixed(n);
+const labels=()=>tr(['Rettifilo','A sinistra','Uscita','A destra','Curva a S','Rientro'],['Straight','Left turn','Roll out','Right turn','S-turn','Return']);
+const btn=id=>[...$(id).querySelectorAll('button')];
+function choose(id,n){btn(id).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===n)))}
+function hint(id,title){$(id).title=title;$(id).setAttribute('aria-label',title)}
+const world=makeWorld(),plane=buildAircraft();
+let data=Flight.run(),view=options.get('view')==='zoom'?2:options.get('view')==='route'?1:0,after=options.get('stage')!=='prior',whole=false;
+let t=options.has('t')&&Number.isFinite(+options.get('t'))?Math.min(120,Math.max(0,Math.round(+options.get('t')))):29;
+let playing=false,stamp=0,raf=null,prevFix=-1,previousPart=-1;
+const idx=()=>Math.floor(t+1e-8),part=()=>Flight.chapter(idx());
+const errors=()=>after?'ec':'ep',positions=()=>after?'post':'prior';
+const icon=path=>'<svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+path+'"/></svg>';
+function initialize(){
+ document.documentElement.lang=it?'it':'en';
+ for(const anchor of document.querySelectorAll('a[href^="../glide/index.html"]'))anchor.href='../glide/index.html?lang='+document.documentElement.lang;
+ const map={lang:tr('EN','IT'),origin:tr('Simulatore originale ↗','Original simulation ↗'),
+  headline:tr('Dentro la virata','Inside the turn'),
+  subtitle:tr('Due filtri ricevono gli stessi punti GPS. Quale segue meglio l’aereo?','Two filters see the same GPS fixes. Which follows the aircraft more closely?'),
+  howLabel:tr('Come funziona','How it works'),plan:tr('Rotta','Route'),
+  bankLabel:tr('Inclinazione','Bank'),hdgLabel:tr('Prua','Heading'),velLabel:tr('Vel. aria','Airspeed'),
+  focusTitle:tr('Distanza dall’aereo','Distance from aircraft'),before:tr('Prima del GPS','Before GPS'),after:tr('Dopo il GPS','After GPS'),
+  chartLabel:tr('Errore di posizione','Position error'),experiment:tr('Ripeti il volo','Repeat the flight'),
+  noiseLabel:tr('Rumore GPS (σ per asse)','GPS noise (σ per axis)'),windLabel:tr('Vento','Wind'),calm:tr('Assente','Calm'),east:tr('6 m/s verso est','6 m/s eastward'),
+  redraw:tr('Nuove misure','New readings'),default:tr('Ripristina','Reset'),
+  foot:tr('Pierpaolo Careddu · Volo simulato · Scenario illustrativo','Pierpaolo Careddu · Synthetic flight · Illustrative landscape'),
+  footOriginal:tr('Simulatore originale','Original simulation'),source:tr('Codice ↗','Code ↗'),guideTitle:tr('Come funziona il confronto','How the comparison works')};
+ Object.entries(map).forEach(([id,v])=>set(id,v));
+ hint('how',map.howLabel);hint('close',tr('Chiudi','Close'));hint('lang',tr('English','Italiano'));
+ hint('restart',tr('Torna all’inizio del volo (0 s)','Back to the start (0 s)'));
+ hint('prev',tr('Misura precedente','Previous fix'));hint('next',tr('Misura successiva','Next fix'));
+ hint('scrub',tr('Tempo di volo in secondi','Flight time in seconds'));hint('speed',tr('Velocità di riproduzione','Playback rate'));
+ hint('mapBtn',tr('Apri la vista dall’alto','Open the overhead view'));
+ hint('chart',tr('Tocca il grafico per andare a un secondo del volo','Select a point on the plot to seek'));
+ const shapes=['M12 21V3m-6 6 6-6 6 6','M19 21V12Q19 6 13 6H4m5 5L4 6l5-5','M3 19l7-7q3-3 6-3h5m-5-5 5 5-5 5','M5 21V12Q5 6 11 6h9m-5 5 5-5-5-5','M6 22q-5-9 5-10t4-10m-5 5 5-5 6 3','M3 12h18m-6-6 6 6-6 6'];
+ $('chapters').innerHTML=labels().map((name,i)=>'<button>'+icon(shapes[i])+'<span>'+name+'</span></button>').join('');
+ btn('chapters').forEach((el,i)=>el.onclick=()=>seek([8,29,45,63,89,113][i]));
+ const sections=tr([
+ ['1 · L’aereo vola','La simulazione conosce la posizione vera. Un aereo leggero vola a quota costante di 480 m e a 42 m/s rispetto all’aria. Quando si inclina, una parte della portanza lo fa curvare. A parità di velocità, una maggiore inclinazione produce una curva più stretta. Puoi aggiungere un vento costante verso est.'],
+ ['2 · Il GPS misura','Ogni secondo il simulatore aggiunge alla posizione un errore casuale indipendente sugli assi est e nord. Il numero σ è la deviazione standard per asse, non un limite massimo. Nessun filtro riceve la posizione vera, il programma delle virate, la prua o il vento. Le prime due letture servono a inizializzare entrambi.'],
+ ['3 · I filtri prevedono','<strong>KF</strong> stima posizione e velocità sul piano. Per il secondo successivo prolunga la velocità stimata in linea retta. <strong>EKF</strong> stima in più quanto rapidamente ruota la velocità al suolo. Prosegue lungo un arco se rileva una rotazione. La previsione è non lineare e l’EKF ricalcola la sua approssimazione locale per propagare l’incertezza.'],
+ ['4 · Il GPS corregge','Apri <strong>Zoom</strong> per osservare la traccia recente. Confronta <strong>Prima del GPS</strong> e <strong>Dopo il GPS</strong> allo stesso secondo. Il punto bianco al centro è la posizione vera. La croce è la misura, visibile per confronto anche prima che venga usata. Ciascun filtro pesa la previsione e la nuova misura secondo le rispettive incertezze. La correzione può anche peggiorare una singola stima.'],
+ ['5 · Come leggere il risultato','Il riquadro a destra mostra le distanze in metri per un singolo istante. Il grafico usa un punto al secondo. L’RMSE è la radice della media delle distanze al quadrato nella fase selezionata o sull’intero volo, esclusi i primi due punti. Le previsioni partono dal secondo 2. Un singolo volo non stabilisce un vincitore generale.'],
+ ['6 · Dove si colloca in AEGIS-LINK','Questa pagina è un esperimento di navigazione 2D eseguito nel browser, con animazione 3D. Il simulatore originale usa un KF lineare a nove stati e misure di posizione e velocità. Glide Lab stima la curva di discesa di un aliante. I tre esperimenti hanno dati e risultati distinti.'],
+ ['Comandi','Premi spazio per avviare o fermare. Con le frecce ← e → vai alla misura precedente o successiva. Puoi anche selezionare una fase o un istante sul grafico.']
+ ],[
+ ['1 · The aircraft flies','A simulated light aircraft flies at a constant altitude of 480 m and airspeed of 42 m/s. Banking tilts the lift vector, causing a turn. At fixed airspeed, steeper bank means a tighter turn. You can add a steady easterly drift.'],
+ ['2 · GPS measures','Once per second the simulator adds independent random errors to east and north. The noise setting is a standard deviation per axis. The filters never see the truth, bank schedule, heading or wind. Both initialize from the first two fixes.'],
+ ['3 · The filters predict','The <strong>KF</strong> estimates horizontal position and velocity. It projects that velocity forward along a straight line. The <strong>EKF</strong> also estimates how quickly ground velocity turns. It predicts an arc when it detects rotation. Its prediction is nonlinear and it recomputes a local linear approximation to propagate uncertainty.'],
+ ['4 · GPS corrects','Choose <strong>Zoom</strong> to see the recent tracks. Compare <strong>Before GPS</strong> with <strong>After GPS</strong> at the same second. The white dot at the center is truth. The cross shows the fix for comparison even before it is used. Each filter weighs its prediction and the incoming fix by their uncertainties. An individual correction can also increase the error.'],
+ ['5 · Read the result','The detail view shows distances in metres for one instant. The plot has one point per second. RMSE is the square root of the mean squared distances for the selected phase or flight. The first two fixes are excluded. Predictions start at second 2. One flight cannot establish a universal winner.'],
+ ['6 · Where this fits in AEGIS-LINK','This is a 2D navigation experiment running in your browser with a 3D animation. The original simulation uses a nine-state linear KF and position plus velocity readings. Glide Lab estimates a sailplane sink curve. Each experiment has its own data and results.'],
+ ['Controls','Use space to play or pause and the left and right arrow keys to step between fixes. Select a chapter or a point in the error plot to jump in time.']
+ ]);
+ $('manual').innerHTML=sections.map(([h,p])=>'<h3>'+h+'</h3><p>'+p+'</p>').join('');
+ setPlay();refresh();
+}
+function lesson(){
+ const stories=tr([
+ ['Un punto non basta','Il GPS oscilla anche se le ali sono livellate. Guarda come i due filtri usano le letture precedenti per ricostruire il moto.'],
+ ['La traiettoria si piega','L’ala sinistra si abbassa e l’aereo vira. Il KF prevede ancora un tratto dritto a ogni passo. L’EKF può stimare la rotazione dalle misure ricevute.'],
+ ['Quando la curva finisce','Le ali tornano orizzontali. L’EKF può continuare a prevedere una curva per qualche secondo. Guarda cosa cambia con la misura successiva.'],
+ ['Una curva più stretta','A 32° di inclinazione l’aereo cambia prua più rapidamente. Confronta 63 e 66 secondi. Il filtro più vicino può cambiare anche nella stessa virata.'],
+ ['Una curva dopo l’altra','Prima a sinistra, poi a destra. Nel cambio di verso, l’EKF deve correggere anche la rotazione stimata. Osserva il passaggio a 92 s.'],
+ ['Di nuovo in linea retta','Le ali si livellano. Verifica se l’errore scende immediatamente o se serve qualche lettura per assorbire la curva precedente.']
+ ],[
+ ['One fix is not enough','The GPS moves around even with level wings. See how each filter uses earlier fixes to reconstruct motion.'],
+ ['The path bends','The aircraft banks left. The KF still predicts a short straight line at each step. The EKF can infer rotation from the previous fixes.'],
+ ['When the turn ends','The wings level out. The EKF can keep predicting a turn for a few seconds. Watch the effect of the next fix.'],
+ ['A tighter turn','At 32° of bank the heading changes faster. Compare seconds 63 and 66. The closer estimate can change even within the same turn.'],
+ ['A change of direction','First left, then right. The EKF must also revise its estimate of rotation. Watch the transition at second 92.'],
+ ['Back to level flight','The wings level out. Check whether the error falls immediately or if it takes a few readings to recover from the last turn.']
+ ]);
+ const ch=part(),[title,msg]=stories[ch];
+ set('storyTag',tr('Cosa sta succedendo','What is happening'));set('storyTitle',title);set('story',msg);
+ const stops=[...new Set([[8,16],[18,29],[41,45],[63,66],[89,92,96],[106,114]][ch].concat(ch===3?[]:[63]))];
+ $('jumps').replaceChildren(...stops.map(s=>{const el=document.createElement('button');el.textContent=clock(s)+' ›';el.onclick=()=>seek(s);return el}));
+}
+function sizes(id){
+ const el=$(id),d=Math.min(2,window.devicePixelRatio||1),w=el.clientWidth,h=el.clientHeight;
+ const W=Math.round(w*d),H=Math.round(h*d);
+ if(el.width!==W||el.height!==H){el.width=W;el.height=H}
+ const c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);
+ c.setLineDash([]);c.lineCap='round';c.lineJoin='round';c.globalAlpha=1;
+ return [c,w,h];
+}
+function trace(c,pts,color,width=1,dash=[]){
+ c.beginPath();c.setLineDash(dash);c.strokeStyle=color;c.lineWidth=width;
+ let first=true;
+ for(const p of pts)if(p){if(first)c.moveTo(...p);else c.lineTo(...p);first=false}
+ c.stroke();c.setLineDash([]);
+}
+function circle(c,x,y,r,color){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill()}
+function text(c,s,x,y,color='#c8dce2',font='11px system-ui',align='center'){
+ c.textAlign=align;c.font=font;c.fillStyle=color;c.fillText(s,x,y);
+}
+function marker(c,x,y,m,size=4){
+ c.save();c.translate(x,y);
+ if(m===2){
+   for(const [color,d] of [['#091824',4.6],[colours[2],2.1]]){
+    trace(c,[[-size,-size],[size,size]],color,d);trace(c,[[-size,size],[size,-size]],color,d);
+   }
+ }else{
+   if(m===1)c.rotate(Math.PI*.25);
+   c.fillStyle='#071929';c.fillRect(-size-1.6,-size-1.6,2*size+3.2,2*size+3.2);
+   c.fillStyle=colours[m];c.fillRect(-size,-size,2*size,2*size);
+ }
+ c.restore();
+}
+function drawMap(loc,mini){
+ const [c,w,h]=sizes(mini?'mini':'scene');
+ const margin=mini?8:Math.min(86,h*.235),d=data.path;
+ const extent=data.extent,sc=Math.min((w-2*margin)/extent.dx,(h-2*margin)/extent.dy);
+ const X=e=>w/2+(e-extent.e)*sc,Y=n=>h/2-(n-extent.n)*sc;
+ const pt=p=>[X(p[0]),Y(p[1])];
+ if(!mini){
+   const wh=world.tex.width*world.step*sc;
+   c.drawImage(world.tex,w/2-world.U(extent.e)*world.step*sc,h/2-world.W(extent.n)*world.step*sc,wh,wh);
+   c.fillStyle='#0620338c';c.fillRect(0,0,w,h);
+   for(let x=X(0)% (500*sc);x<w;x+=500*sc)trace(c,[[x,0],[x,h]],'#d6f1fc1a');
+   for(let y=Y(0)% (500*sc);y<h;y+=500*sc)trace(c,[[0,y],[w,y]],'#d6f1fc1a');
+   text(c,'N ↑',w-29,81,'white','bold 12px monospace');
+   const L=sc*500;
+   trace(c,[[w-L-20,h-30],[w-L-20,h-25],[w-20,h-25],[w-20,h-30]],'white',1.8);
+   text(c,'500 m',w-20-L*.5,h-35,'white','11px monospace');
+ }
+ const i=Math.round(t*Flight.Hz);
+ trace(c,d.slice(i).map(pt),'#f8faff96',mini?1.2:1.6,mini?[2,3]:[5,6]);
+ trace(c,d.slice(0,i+1).map(pt),mini?'#eaf6ff':'#fff',mini?1.6:2.6);
+ if(!mini){
+   const shown=data.samples.slice(0,idx()+1);
+   for(const row of shown){const p=row.post[2];circle(c,...pt(p),1.6,colours[2])}
+   for(let m=0;m<2;m++){
+     trace(c,shown.map(r=>r[positions()][m]).filter(Boolean).map(pt),colours[m],1.9,m===0?[5,4]:[]);
+   }
+ }
+ const [x,y]=pt(loc);
+ circle(c,X(0),Y(0),mini?2:4,'#fff');
+ c.save();c.translate(x,y);c.rotate(loc[2]);if(mini)c.scale(.55,.55);
+ c.beginPath();c.moveTo(0,-14);c.lineTo(3,-4);c.lineTo(13,2);c.lineTo(13,5);c.lineTo(2,3);c.lineTo(1,9);
+ c.lineTo(5,11);c.lineTo(5,13);c.lineTo(0,12);c.lineTo(-5,13);c.lineTo(-5,11);c.lineTo(-1,9);c.lineTo(-2,3);c.lineTo(-13,5);c.lineTo(-13,2);c.lineTo(-3,-4);c.closePath();
+ c.lineWidth=3;c.strokeStyle='#082433';c.stroke();c.fillStyle=mini?'#52e0ca':'#fff';c.fill();c.restore();
+}
+// North-up close-up, drawn at true distances, with the current GPS fix at the end.
+function detail(loc){
+ const [c,w,h]=sizes('scene'), k=idx(),i=Math.floor(t*Flight.Hz);
+ const z=data.samples[k],r=Math.max(96,...z.ep.filter(Number.isFinite).map(d=>d*1.35),...z.ec.map(d=>d*1.35));
+ const scale=Math.min(h*.29,w*.27)/r, x=w*.5, y=h*.53;
+ const point=p=>[x+(p[0]-loc[0])*scale,y-(p[1]-loc[1])*scale];
+ const size=world.tex.width*world.step*scale;
+ c.drawImage(world.tex,x-world.U(loc[0])*world.step*scale,y-world.W(loc[1])*world.step*scale,size,size);
+ c.fillStyle='#061b2bd9';c.fillRect(0,0,w,h);
+ const tile=50*scale,oo=point([0,0]);
+ for(let a=oo[0]%tile;a<w;a+=tile)trace(c,[[a,0],[a,h]],'#bcddeb21');
+ for(let a=oo[1]%tile;a<h;a+=tile)trace(c,[[0,a],[w,a]],'#bcddeb21');
+ const start=Math.max(0,k-8),old=data.samples.slice(start,k);
+ const truth=data.path.slice(start*Flight.Hz,i+1).map(point);
+ trace(c,truth,'#fff',2.2);
+ for(const a of old)marker(c,...point(a.post[2]),2,3);
+ for(let m=0;m<2;m++){
+   const past=old.map(v=>point(v.post[m]));
+   const now=z[positions()][m];
+   if(now)past.push(point(now));
+   trace(c,past,colours[m],m===0?2.8:2.4,m===0?[6,4]:[]);
+   if(now)marker(c,...point(now),m,4.6);
+ }
+ marker(c,...point(z.post[2]),2,5);
+ circle(c,x,y,4.5,'white');
+ c.save();c.translate(x,y);c.rotate(loc[2]);
+ trace(c,[[-5,-7],[0,-17],[5,-7]],'white',2.1);c.restore();
+ const by=w>480?85:63;
+ text(c,'● '+tr('Volo','Flight'),14,by,'white','600 12px system-ui','left');
+ text(c,'■ KF',14,by+19,colours[0],'600 12px system-ui','left');
+ text(c,'◆ EKF',14,by+38,colours[1],'600 12px system-ui','left');
+ text(c,'× GPS',14,by+57,colours[2],'600 12px system-ui','left');
+ text(c,'N ↑',w-16,by,'white','bold 12px monospace','right');
+ trace(c,[[w-tile-16,h-30],[w-tile-16,h-24],[w-16,h-24],[w-16,h-30]],'#fff',2);
+ text(c,'50 m',w-16-tile/2,h-34,'#fff','11px monospace');
+}
+
+function drawScene(){
+ const i=t*Flight.Hz,j=Math.floor(i),lo=data.path[j],hi=data.path[Math.min(data.path.length-1,j+1)];
+ const loc=lo.map((v,k)=>v+(hi[k]-v)*(i-j));
+ if(view===0){
+   const [c,w,h]=sizes('scene'),f=Math.min(.74*w,h*1.52),hor=h*.238;
+   const cam=-.51*Math.tanh(3*loc[3])+.07;
+   world.background(c,w,h,loc,loc[2]+cam,f,hor);
+   plane(c,w,h,loc,f,hor,cam);drawMap(loc,true);
+ }else if(view===1)drawMap(loc,false);else detail(loc);
+ const tilt=Math.round(loc[3]/Flight.rad);
+ const heading=Math.round((loc[2]/Flight.rad+720)%360)%360;
+ set('bank',Math.abs(tilt)+'°'+(tilt>0?tr(' DX',' R'):tilt<0?tr(' SX',' L'):''));
+ set('hdg',('00'+heading).slice(-3)+'°');
+}
+function lens(){
+ const [c,w,h]=sizes('lens'), sample=data.samples[idx()],center=sample.ref;
+ const step=data.grid,scale=(h*.5-13)/(2*step),x=w/2,y=h*.5;
+ const pt=p=>[x+(p[0]-center[0])*scale,y-(p[1]-center[1])*scale];
+ const L=scale*step;
+ c.fillStyle='#0a1c27';c.beginPath();c.roundRect(0,0,w,h,10);c.fill();
+ for(let side of [-1,1]){
+   for(let i=0;i*L<w/2;i++)trace(c,[[x+i*L*side,0],[x+i*L*side,h]],i===0?'#294653':'#18313e');
+   for(let i=0;i*L<h/2;i++)trace(c,[[0,y+i*L*side],[w,y+i*L*side]],i===0?'#294653':'#18313e');
+ }
+ text(c,'N ↑',w-10,19,'#9bbac7','11px monospace','right');
+ trace(c,[[12,h-14],[12,h-10],[12+L,h-10],[12+L,h-14]],'#acc6d0',1.3);
+ text(c,step+' m',12,h-19,'#acc6d0','11px monospace','left');
+ text(c,'● '+tr('Posizione vera','True position'),10,18,'#e5f3f8','12px system-ui','left');
+ const pts=sample[positions()];
+ for(let m=0;m<2;m++)if(pts[m])trace(c,[[x,y],pt(pts[m])],colours[m],1.6,m===0?[3,3]:[]);
+ const gap=pts[0]&&Math.hypot(...pts[0].map((v,j)=>v-pts[1][j]))*scale;
+ marker(c,...pt(pts[2]),2,5);
+ if(pts[0])marker(c,...pt(pts[0]),0,gap<11?7:4.7);
+ if(pts[1])marker(c,...pt(pts[1]),1,gap<11?3:4.4);
+ circle(c,x,y,4.7,'#102430');circle(c,x,y,3.3,'white');
+ const now=sample[errors()];
+ ['eKF','eEKF','eGPS'].forEach((id,i)=>{$(id).innerHTML=now[i]==null?'—':fmt(now[i])+' <em>m</em>'});
+ const delta=m=>sample.post[m]&&sample.ep[m]!==null?sample.ec[m]-sample.ep[m]:0;
+ const action=m=>{
+   const dx=delta(m);
+   if(Math.abs(dx)<.05)return tr('resta quasi uguale','hardly changes');
+   return tr(dx<0?'scende di ':'sale di ',dx<0?'falls by ':'rises by ')+fmt(Math.abs(dx))+' m';
+ };
+ const comment=idx()<2?tr('Le prime due letture inizializzano i filtri. La prima previsione arriva a 2 secondi.','Both filters initialize with the first two fixes. The first prediction is at 2 s.'):
+ after?tr('Con questa misura GPS l’errore del KF '+action(0)+'. Quello dell’EKF '+action(1)+'.',
+   'With this GPS fix the KF error '+action(0)+'. The EKF error '+action(1)+'.'):
+ tr('Le previsioni usano solo le misure precedenti. La croce mostra il nuovo punto GPS prima della correzione.',
+   'Predictions use only earlier fixes. The cross shows the incoming fix before correction.');
+ set('focusExplain',comment);
+ $('lens').setAttribute('aria-label',comment);
+}
+function chart(){
+ const [c,w,h]=sizes('chart'),margin=30,top=10,bottom=h-22;
+ const ch=part(),a=Flight.boundaries[ch],b=Flight.boundaries[ch+1],E=errors();
+ const max=Math.max(...data.samples.slice(2).flatMap(r=>r[E])),height=Math.ceil(max/10)*10;
+ const X=k=>margin+(w-margin-12)*k/120,Y=v=>bottom-v*(bottom-top)/height;
+ c.fillStyle='#264b56a6';c.fillRect(X(a),top,X(b)-X(a),bottom-top);
+ for(let i=0;i<=2;i++){
+   const v=i*height/2;
+   text(c,v+(i===2?' m':''),margin-6,Y(v)+4,'#aac1cc','10px monospace','right');
+   trace(c,[[margin,Y(v)],[X(120),Y(v)]],'#38505d');
+ }
+ for(let s=0;s<=120;s+=w<440?30:20)text(c,s+(s===120?' s':''),X(s),h-4,'#aac1cc','10px monospace');
+ for(const m of [2,0,1]){
+   trace(c,data.samples.slice(2).map((r,k)=>[X(k+2),Y(r[E][m])]),m===2?'#dfadff9c':colours[m],m===2?1.1:1.75,m===2?[2,3]:[]);
+ }
+ trace(c,[[X(idx()),top-5],[X(idx()),bottom]],'#fff',1.25);
+ if(idx()>1)for(const m of [0,1])marker(c,X(idx()),Y(data.samples[idx()][E][m]),m,3);
+ const stats=Flight.rmse(data,E,whole?-1:ch);
+ set('compareAll',whole?tr('Solo fase','This phase'):tr('Intero volo','Whole flight'));
+ const when=whole?tr('Volo','Flight'):labels()[ch], how=after?tr('dopo GPS','after GPS'):tr('prima del GPS','before GPS');
+ $('scoreLine').innerHTML='RMSE · '+when+' · '+how+' &nbsp; '+stats.map((v,i)=>'<b class="'+['amber','mint','purple'][i]+'">'+['KF','EKF','GPS'][i]+' '+fmt(v)+' m</b>').join(' &nbsp; ');
+}
+function setPlay(){
+ const word=playing?tr('Pausa','Pause'):t>=120?tr('Rivedi','Replay'):tr('Avvia','Play');
+ $('play').innerHTML=icon(playing?'M5 4h5v16H5zM14 4h5v16h-5z':'M6 3v18l15-9z')+'<span>'+word+'</span>';
+ hint('play',word);
+}
+function show(){
+ drawScene();
+ if(idx()===prevFix)return;
+ prevFix=idx();
+ $('clock').innerHTML=clock(idx())+'<span> / 02:00</span>';
+ set('stamp',clock(idx())+' · 1 Hz');$('scrub').value=idx();
+ $('prev').disabled=idx()===0;$('next').disabled=idx()===120;
+ if(part()!==previousPart){
+   previousPart=part();choose('chapters',part());set('num','0'+(part()+1));set('phase',labels()[part()]);lesson();
+ }
+ $('scene').setAttribute('aria-label',(view?tr('Vista dall’alto','Overhead view'):tr('Volo 3D','3D flight'))+' · '+labels()[part()]+' · '+$('bank').textContent);
+ lens();chart();
+}
+function refresh(){
+ document.querySelector('.scene').classList.toggle('map',view!==0);choose('views',view);choose('timing',after?1:0);$('mapBtn').hidden=!!view;
+ set('seedLabel',tr('Serie ','Series ')+data.seed+' · '+tr('120 secondi di volo simulato. Le nuove misure cambiano il rumore GPS. Il vento sposta la rotta al suolo.',
+ '120 seconds of simulated flight. New readings change the GPS noise. Wind changes the ground track.'));
+ // The inset uses the same scale before and after each fix and throughout the replay.
+ const largest=Math.max(...data.samples.flatMap(s=>[...s.prior,...s.post].filter(Boolean)
+  .map(p=>Math.max(Math.abs(p[0]-s.ref[0]),Math.abs(p[1]-s.ref[1])))));
+ data.grid=Math.max(5,Math.ceil(largest/10)*5);
+ const bounds=data.path.reduce((b,[e,n])=>[Math.min(b[0],e),Math.min(b[1],n),Math.max(b[2],e),Math.max(b[3],n)],[0,0,0,0]);
+ const [x0,y0,x1,y1]=bounds;
+ data.extent={e:(x1+x0)/2,n:(y1+y0)/2,dx:x1-x0,dy:y1-y0};
+ prevFix=previousPart=-1;show();
+}
+function stop(){if(raf!==null)cancelAnimationFrame(raf);raf=null;playing=false;setPlay()}
+function seek(s){stop();t=Math.max(0,Math.min(120,s));setPlay();show()}
+function frame(now){
+ if(!playing)return;
+ if(now-stamp>=1000/36){
+   t=Math.min(120,t+Math.min(.2,(now-stamp)/1000)*Number($('speed').value));stamp=now;show();
+ }
+ if(t>=120){stop();return}
+ raf=requestAnimationFrame(frame);
+}
+function toggle(){
+ if(playing){seek(idx());return}
+ if(t>=120){t=0;show()}
+ playing=true;setPlay();stamp=performance.now();raf=requestAnimationFrame(frame);
+}
+function changeSim(seed){
+ seek(idx());data=Flight.run(seed,parseFloat($('noise').value),Number($('wind').value));refresh();
+}
+$('lang').onclick=()=>{seek(idx());it=!it;initialize()};
+$('how').onclick=()=>{seek(idx());$('guide').showModal()};
+$('close').onclick=()=>$('guide').close();
+$('play').onclick=toggle;
+$('restart').onclick=()=>seek(0);
+$('prev').onclick=()=>seek(idx()-1);
+$('next').onclick=()=>seek(idx()+1);
+$('scrub').oninput=()=>seek(Number($('scrub').value));
+$('compareAll').onclick=()=>{whole=!whole;chart()};
+$('chart').onclick=ev=>{
+ const r=$('chart').getBoundingClientRect();
+ seek(Math.round((ev.clientX-r.left-30)/(r.width-42)*120));
+};
+$('noise').onchange=$('wind').onchange=()=>changeSim(data.seed);
+$('redraw').onclick=()=>changeSim(data.seed+1);
+$('default').onclick=()=>{
+ $('noise').selectedIndex=1;$('wind').selectedIndex=0;$('speed').value='2';t=29;view=0;whole=false;after=true;changeSim(17);
+};
+btn('timing').forEach((b,i)=>b.onclick=()=>{stop();t=idx();after=!!i;refresh()});
+btn('views').forEach((b,i)=>b.onclick=()=>{view=i;refresh()});
+$('mapBtn').onclick=()=>{view=1;refresh()};
+document.addEventListener('keydown',e=>{
+ if($('guide').open||e.altKey||e.metaKey||e.ctrlKey||e.target.matches('input,select'))return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();seek(idx()+(e.key==='ArrowRight'?1:-1))}
+ if(e.code==='Space'&&!e.target.matches('button,a')){e.preventDefault();toggle()}
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)seek(idx())});
+window.addEventListener('resize',()=>{prevFix=-1;show()});
+initialize();
+
+</script>
+</body></html>

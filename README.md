@@ -2,7 +2,7 @@
 
 **How accurately can we reconstruct a flight from noisy measurements?** In the default browser simulation, the 3D position error (RMSE) fell from **8.59 cm to 1.63 cm** over the same 3,757 samples. A linear Kalman filter combines noisy position and velocity readings with the previous estimate. The simulation provides the true path, so we can measure the error directly.
 
-[**Try the demo**](https://pier-car.github.io/aegis-link/) · [C++ filter](tracking_system/main.cpp) · [Analysis notebook](analysis.ipynb) · [Reproduce the results](#verification)
+[**Try the demo**](https://pier-car.github.io/aegis-link/) · [**Flight Lab · KF and EKF in turns**](https://pier-car.github.io/aegis-link/turns/) · [C++ filter](tracking_system/main.cpp) · [Analysis notebook](analysis.ipynb) · [Reproduce the results](#verification)
 
 Press **Play** and leave the controls unchanged. The run takes about 24 seconds at the default speed. The two paths nearly overlap at this scale. Look at the first tile for the difference in centimetres.
 
@@ -24,6 +24,18 @@ The table reports **3D position RMSE in the browser model**. The chart above use
 | 3 | 4,008 | 8.67 cm | 1.83 cm | 78.9% |
 
 The [browser check](tools/check_workbench.py) captures inputs before the update, recalculates both errors and checks them against the displayed accumulators. Reductions use unrounded values. These four default scenarios illustrate noise reduction under the chosen assumptions. They provide no evidence about field performance, anomaly detection rates, transport latency or the accuracy of other implementations.
+
+## Flight Lab · How do the estimates change in a turn?
+
+[**Replay the flight**](https://pier-car.github.io/aegis-link/turns/?lang=en) · [Italiano](https://pier-car.github.io/aegis-link/turns/?lang=it) · [Inspect a prediction at 63 s](https://pier-car.github.io/aegis-link/turns/?lang=en&t=63&view=zoom&stage=prior) · [Standalone HTML](docs/turns/index.html)
+
+Follow a light aircraft through six phases including a gentle turn, a tighter turn and an S-turn. Switch between the 3D chase view, the full route and a close-up. Pause at a GPS fix and toggle **Before GPS** and **After GPS**. A separate chart measures horizontal distance from the true aircraft position. The model runs offline in the browser.
+
+- **Simulation.** The aircraft maintains 42 m/s airspeed and a constant altitude of 480 m over a fictional coast. Bank ramps smoothly over three seconds. The [coordinated turn relation](https://www.faa.gov/sites/faa.gov/files/about/office_org/headquarters_offices/avs/MP-086-23.pdf#page=7) gives the heading rate. The reference path uses 20 midpoint steps per second and optional constant wind. The rendered aircraft and scenery are illustrative.
+- **Inputs.** Each filter sees the same synthetic horizontal positions once a second with independent Gaussian noise per axis. The first two fixes initialize position and velocity. Neither filter receives the reference state, bank schedule or wind.
+- **Models.** The four-state linear KF projects horizontal velocity along a line. The five-state EKF estimates an additional ground turn rate. It propagates the state along an arc and uses the transition Jacobian to propagate covariance. Both use a linear observation. The comparison depends on model choice and process noise as well as filter type.
+- **Scoring.** The point errors are Euclidean distances in metres. RMSE includes fixes 2 through 120, or the selected subset. With series 17, 9 m noise per axis and no wind, post-update RMSE is 13.64 m for KF, 9.77 m for EKF and 12.94 m for GPS. In this example the KF can perform worse than the raw fixes during turns. These are results from one synthetic flight, separate from the original nine-state tracker and the sailplane study.
+- **Verification.** Run `python tools/check_turns.py` with NumPy, Playwright and Chromium. The [checks](tools/check_turns.py) verify causality, wind drift and the analytic Jacobian. They independently recalculate both estimates using numerical derivatives and a joint measurement update.
 
 ## Separate experiment · Glide Lab
 
