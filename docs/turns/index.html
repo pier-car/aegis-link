@@ -96,6 +96,24 @@ h1{font-size:29px}.scene{height:clamp(262px,69vw,340px)}.card,.scene{border-radi
 }
 @media(max-width:370px){#chapters svg,.badge b{display:none}.flightdata{gap:12px}.flightdata b{font-size:15px}.flightdata small{font-size:8px}
 .views button{font-size:11px;padding:5px 6px}.badge{gap:4px}#play{padding:8px}.controls{gap:4px}#play span{display:none}.logo b{font-size:12px}.badge{font-size:11px}.seg button{padding:8px 6px;font-size:12px}}
+.options [hidden],#diagnostics[hidden]{display:none}
+#scenario{color:var(--mint);background:var(--sub);padding:10px 11px}.headTools{display:flex;gap:8px;align-items:center}
+#diagnostics{margin-top:12px;padding:20px}.scores{overflow-x:auto;margin:13px 0}
+#diagnostics p{font-size:13px;margin:6px 0}
+table{width:100%;border-spacing:0;border-collapse:collapse;font-size:13px;white-space:nowrap}th,td{text-align:right;border-bottom:1px solid var(--line);padding:8px 7px}
+thead th{font-weight:550;color:var(--dim);font-size:12px}th[colspan]{text-align:center;background:var(--sub)}
+tr th[rowspan]:first-child,tbody th{text-align:left;position:sticky;left:0;background:var(--panel)}
+tbody button{padding:5px 0;background:none;color:var(--hi);border:none}tbody button:hover{color:var(--mint)}
+tbody tr.focused,tbody tr.focused th{background:#1b3947}
+#gateControl{display:flex;gap:6px;align-items:center;font-size:13px;color:var(--dim);cursor:pointer}#gate{accent-color:var(--mint);height:18px;width:18px}
+@media(max-width:850px){.head{flex-wrap:wrap;gap:10px}.headTools{flex-wrap:wrap}.head p{font-size:13px}.head #howLabel{display:inline}
+#scenario,.head button{font-size:12px;padding:8px}#gateControl{font-size:12px}#diagnostics{padding:15px}.headTools{gap:7px}.head{margin:13px 0}}
+@media(max-width:380px){.head #howLabel{display:none}}
+#compact{display:none}
+@media(max-width:840px){
+.scores{display:none}#compact{display:block;margin:10px 0}#compact>div{display:flex;align-items:center;justify-content:space-between;margin-top:12px}
+#compact>div span{color:var(--dim);font-size:12px}#compact td,#compact th{padding:4px 6px;font-size:12px;width:30%}
+#compact tr th:first-child{text-align:left;width:40%;color:var(--dim);font-weight:500}#compact th{position:static}}
 </style>
 </head>
 <body>
@@ -104,7 +122,7 @@ h1{font-size:29px}.scene{height:clamp(262px,69vw,340px)}.card,.scene{border-radi
  <div class="logo"><svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#52e0ca"/><path fill="#09232a" d="M5 24 29 6l-7 24-5-10z"/><path fill="#52e0ca" d="m9 29 15-17-10 15Z"/></svg>AEGIS-LINK <b>Flight Lab</b></div>
  <div class="nav"><a id="origin" href="../index.html"></a><a href="../glide/index.html">Glide Lab ↗</a><button id="lang">EN</button></div>
 </header>
-<div class="head"><div><h1 id="headline"></h1><p id="subtitle"></p></div><button id="how"><span aria-hidden="true" class="help">?</span> <span id="howLabel"></span></button></div>
+<div class="head"><div><h1 id="headline"></h1><p id="subtitle"></p></div><div class="headTools"><select id="scenario"><option value="basic" id="simple"></option><option value="mixed" id="mixed"></option></select><button id="how"><span aria-hidden="true" class="help">?</span> <span id="howLabel"></span></button></div></div>
 <div class="deck">
  <div class="scene">
   <canvas id="scene" role="img"></canvas>
@@ -146,6 +164,12 @@ h1{font-size:29px}.scene{height:clamp(262px,69vw,340px)}.card,.scene{border-radi
   <p id="scoreLine"></p>
  </section>
 </div>
+<section class="card" id="diagnostics" hidden>
+<div class="split" style="flex-wrap:wrap"><h2 id="diagTitle"></h2><label id="gateControl"><input id="gate" type="checkbox"><span id="gateText"></span></label></div>
+<p id="diagLead"></p>
+<div class="scores" tabindex="0"><table><thead id="regimeHead"></thead><tbody id="regimeBody"></tbody></table></div>
+<div id="compact"></div><p id="diagText"></p><p id="gateInfo"></p>
+</section>
 <section class="card setup">
  <div class="options">
   <h2 id="experiment"></h2>
@@ -166,115 +190,287 @@ h1{font-size:29px}.scene{height:clamp(262px,69vw,340px)}.card,.scene{border-radi
  * The filters have access only to the 1 Hz positions and the sensor noise scale.
  */
 const Flight = (()=>{
- const rad=Math.PI/180, V=42, Hz=20, END=120;
- const boundaries=[0,16,41,53,78,106,120];
- function bank(t) {
-   // Smooth 3 s roll-in and roll-out. Wings level at each chapter boundary.
-   function hold(first,last,degrees) {
-     const f=Math.min(1,Math.max(0,Math.min(t-first,last-t)/3));
-     return degrees*rad*(1-Math.cos(Math.PI*f))/2;
-   }
-   return hold(16,41,-20)+hold(53,78,32)+hold(78,92,-27)+hold(92,106,27);
- }
- function fly(wind){
-   const states=[];
-   let e=0,n=0,h=53*rad;
-   for(let i=0;i<=END*Hz;i++){
-     const t=i/Hz;
-     states.push([e,n,h,bank(t)]);
-     const da=9.81*Math.tan(bank(t+.5/Hz))/V/Hz;
-     e+=(V*Math.sin(h+.5*da)+wind)/Hz;
-     n+=V*Math.cos(h+.5*da)/Hz;
-     h+=da;
-   }
-   return states;
- }
- function noisy(path,sigma,seed){
-   let u=seed>>>0;
-   function uniform(){
-     u=(u+0x6d2b79f5)>>>0;
-     let v=Math.imul(u^(u>>>15),1|u);
-     v^=v+Math.imul(v^(v>>>7),61|v);
-     return ((v^(v>>>14))>>>0)+.5;
-   }
-   return Array.from({length:END+1},(_,i)=>{
-     const [x,y]=path[i*Hz], d=sigma*Math.sqrt(-2*Math.log(uniform()/4294967296));
-     const angle=2*Math.PI*uniform()/4294967296;
-     return [x+d*Math.cos(angle),y+d*Math.sin(angle)];
-   });
- }
- const matrix=(n,f)=>Array.from({length:n},(_,i)=>Array.from({length:n},(_,j)=>f(i,j)));
- const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
- function push(A,P){
-   const T=A.map(row=>P.map(col=>dot(row,col)));
-   return T.map(row=>A.map(col=>dot(row,col)));
- }
- // Both models advance by one second. In the EKF the rotation rate is itself estimated.
- function transition(x){
-   const [e,n,v,u,w]=x;
-   if(x.length===4) return {y:[e+v,n+u,v,u],F:[[1,0,1,0],[0,1,0,1],[0,0,1,0],[0,0,0,1]]};
-   const c=Math.cos(w), s=Math.sin(w);
-   let a,b,da,db;
-   if(Math.abs(w)<.002){
-     a=1-w*w/6+w**4/120; b=w/2-w**3/24+w**5/720;
-     da=-w/3+w**3/30; db=.5-w*w/8+w**4/144;
-   }else{
-     a=s/w; b=(1-c)/w; da=(c-a)/w; db=(s-b)/w;
-   }
-   const y=[e+a*v+b*u,n-b*v+a*u,c*v+s*u,-s*v+c*u,w];
-   const F=[[1,0,a,b,da*v+db*u],[0,1,-b,a,-db*v+da*u],
-     [0,0,c,s,y[3]],[0,0,-s,c,-y[2]],[0,0,0,0,1]];
-   return {y,F};
- }
- function estimate(z,sigma,turn,check=null){
-   const d=turn?5:4, r=sigma**2;
-   const out=z.slice(0,2).map(p=>({prior:null,post:p.slice()}));
-   let x=[...z[1],z[1][0]-z[0][0],z[1][1]-z[0][1]];
-   if(turn)x.push(0);
-   let P=matrix(d,(i,j)=>i===4||j===4?(i===j?(3.5*rad)**2:0):
-     (i%2===j%2?r*(i>1&&j>1?2:1):0));
-   // Independent random accelerations held for one interval. Extra rate random walk in the EKF.
-   const Q=matrix(d,(i,j)=>i===4||j===4?(i===j?(1.65*rad)**2:0):
-     (i%2===j%2?2.2**2*(i<2?.5:1)*(j<2?.5:1):0));
-   for(let k=2;k<z.length;k++){
-     const {y,F}=transition(x);
-     const C=push(F,P);
-     P=matrix(d,(i,j)=>C[i][j]+Q[i][j]);
-     x=y;
-     const prior=y.slice(0,2);
-     // Sequential scalar corrections are equivalent to one 2D update for diagonal R.
-     for(let q=0;q<2;q++){
-       const S=P[q][q]+r;
-       const K=P.map(row=>row[q]/S);
-       const innovation=z[k][q]-x[q];
-       x=x.map((v,i)=>v+K[i]*innovation);
-       const J=matrix(d,(i,j)=>Number(i===j)-(j===q?K[i]:0));
-       const cov=push(J,P);
-       P=matrix(d,(i,j)=>.5*(cov[i][j]+cov[j][i])+r*K[i]*K[j]);
-     }
-     if(check)check(x,P,k);
-     out.push({prior,post:x.slice(0,2)});
-   }
-   return out;
- }
- function run(seed=17,sigma=9,wind=0){
-   const path=fly(wind),z=noisy(path,sigma,seed);
-   const lin=estimate(z,sigma,false),ext=estimate(z,sigma,true);
+// BEGIN GENERATED FLIGHT MODEL
+// Browser replay of our own light aircraft. No native packets, subscriptions or control outputs.
+const rad = Math.PI / 180,
+  V = 42,
+  Hz = 20,
+  END = 120;
+const boundaries = [0, 16, 41, 53, 78, 106, 120];
+function bank(t) {
+  // Smooth 3 s roll-in and roll-out. Wings level at each chapter boundary.
+  function hold(first, last, degrees) {
+    const f = Math.min(1, Math.max(0, Math.min(t - first, last - t) / 3));
+    return (degrees * rad * (1 - Math.cos(Math.PI * f))) / 2;
+  }
+  return hold(16, 41, -20) + hold(53, 78, 32) + hold(78, 92, -27) + hold(92, 106, 27);
+}
+function normalPair(seed) {
+  let u = seed >>> 0;
+  function uniform() {
+    u = (u + 0x6d2b79f5) >>> 0;
+    let v = Math.imul(u ^ (u >>> 15), 1 | u);
+    v ^= v + Math.imul(v ^ (v >>> 7), 61 | v);
+    return (((v ^ (v >>> 14)) >>> 0) + 0.5) / 4294967296;
+  }
+  return () => {
+    const d = Math.sqrt(-2 * Math.log(uniform())),
+      a = 2 * Math.PI * uniform();
+    return [d * Math.cos(a), d * Math.sin(a)];
+  };
+}
+// A second synthetic, level flight. The pilot's bank program is hidden from the estimators.
+function pulse(t) {
+  return t >= 78 && t < 106 ? -6.5 * Math.sin((2 * Math.PI * (t - 78)) / 14) : 0;
+}
+function regime(t) {
+  if (t >= 53 && t < 78) return "Singer";
+  if (t >= 78 && t < 106) return "Transient";
+  if (t >= 19 && t < 38) return "CT";
+  if (t >= 16 && t < 41) return "Roll";
+  return "Uniform";
+}
+function fly(wind, mixed = false, airSeed = 303) {
+  const states = [],
+    dt = 1 / Hz,
+    draw = normalPair(airSeed + 0x40000000);
+  const tau = 2.5,
+    rho = Math.exp(-dt / tau),
+    sd = 0.45 * Math.sqrt(-Math.expm1((-2 * dt) / tau));
+  let e = 0,
+    n = 0,
+    h = 53 * rad,
+    speed = V,
+    ae = 0,
+    an = 0;
+  for (let i = 0; i <= END * Hz; i++) {
+    const t = i / Hz,
+      singer = mixed && t >= 53 && t < 78;
+    const lateral = (time) => (mixed && time >= 53 ? pulse(time) : 9.81 * Math.tan(bank(time)));
+    const ve = speed * Math.sin(h),
+      vn = speed * Math.cos(h);
+    const ax = singer ? ae : lateral(t) * Math.cos(h),
+      ay = singer ? an : -lateral(t) * Math.sin(h);
+    const tilt = Math.atan((ax * Math.cos(h) - ay * Math.sin(h)) / 9.81);
+    // State used only by the renderer and the offline scorer. Turn rate is over ground.
+    const rate = (vn * ax - (ve + wind) * ay) / ((ve + wind) ** 2 + vn ** 2);
+    states.push([e, n, h, tilt, speed, ve + wind, vn, rate]);
+    if (singer) {
+      // Exact OU acceleration draws. Integrate with constant acceleration over each 50 ms.
+      e += (ve + wind + 0.5 * ae * dt) * dt;
+      n += (vn + 0.5 * an * dt) * dt;
+      const vx = ve + ae * dt,
+        vy = vn + an * dt;
+      h = Math.atan2(vx, vy);
+      speed = Math.hypot(vx, vy);
+      const [p, q] = draw();
+      ae = rho * ae + sd * p;
+      an = rho * an + sd * q;
+    } else {
+      const da = (lateral(t + 0.5 * dt) / speed) * dt;
+      e += (speed * Math.sin(h + 0.5 * da) + wind) * dt;
+      n += speed * Math.cos(h + 0.5 * da) * dt;
+      h += da;
+    }
+  }
+  return states;
+}
+function noisy(path, sigma, seed) {
+  const draw = normalPair(seed);
+  return Array.from({ length: END + 1 }, (_, i) => {
+    const [x, y] = path[i * Hz],
+      [a, b] = draw();
+    return [x + sigma * a, y + sigma * b];
+  });
+}
+// Offline 1 Hz GPS replay only. The estimator receives fixes and their per-axis noise.
+const matrix = (n, f) =>
+  Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => f(i, j)));
+const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+function push(A, P) {
+  const T = A.map((row) => P.map((col) => dot(row, col)));
+  return T.map((row) => A.map((col) => dot(row, col)));
+}
+// Both models advance by one second. In the EKF the rotation rate is itself estimated.
+function transition(x) {
+  const [e, n, v, u, w] = x;
+  if (x.length === 4)
+    return {
+      y: [e + v, n + u, v, u],
+      F: [
+        [1, 0, 1, 0],
+        [0, 1, 0, 1],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+      ],
+    };
+  const c = Math.cos(w),
+    s = Math.sin(w);
+  let a, b, da, db;
+  if (Math.abs(w) < 0.002) {
+    a = 1 - (w * w) / 6 + w ** 4 / 120;
+    b = w / 2 - w ** 3 / 24 + w ** 5 / 720;
+    da = -w / 3 + w ** 3 / 30;
+    db = 0.5 - (w * w) / 8 + w ** 4 / 144;
+  } else {
+    a = s / w;
+    b = (1 - c) / w;
+    da = (c - a) / w;
+    db = (s - b) / w;
+  }
+  const y = [e + a * v + b * u, n - b * v + a * u, c * v + s * u, -s * v + c * u, w];
+  const F = [
+    [1, 0, a, b, da * v + db * u],
+    [0, 1, -b, a, -db * v + da * u],
+    [0, 0, c, s, y[3]],
+    [0, 0, -s, c, -y[2]],
+    [0, 0, 0, 0, 1],
+  ];
+  return { y, F };
+}
+function observe(x) {
+  return { z: x.slice(0, 2), H: [0, 1].map((q) => x.map((_, j) => Number(j === q))) };
+}
+// A Cholesky test is deliberately stricter than PSD. The GPS model has positive variances.
+function factor(A) {
+  const L = matrix(A.length, () => 0);
+  for (let i = 0; i < A.length; i++)
+    for (let j = 0; j <= i; j++) {
+      const v = A[i][j],
+        u = A[j][i];
+      if (!Number.isFinite(v) || !Number.isFinite(u) || Math.abs(v - u) > 1e-10 * (1 + Math.abs(v)))
+        throw Error("Invalid covariance symmetry");
+      const el = v - dot(L[i], L[j]);
+      if (i === j && !(el > 0)) throw Error("Covariance is not positive definite");
+      L[i][j] = i === j ? Math.sqrt(el) : el / L[j][j];
+    }
+  return L;
+}
+function squaredDistance(error, cov) {
+  const L = factor(cov),
+    u = Array(error.length).fill(0);
+  for (let i = 0; i < u.length; i++) u[i] = (error[i] - dot(u, L[i])) / L[i][i];
+  return dot(u, u);
+}
+const limit = -2 * Math.log(0.001); // 99.9th percentile for two degrees of freedom
+function estimate(z, sigma, turn, check = null, gate = false) {
+  if (
+    !(sigma > 0 && Number.isFinite(sigma)) ||
+    z.length < 2 ||
+    z.some((p) => p.length !== 2 || !p.every(Number.isFinite))
+  )
+    throw Error("Invalid GPS sample");
+  const d = turn ? 5 : 4,
+    r = sigma ** 2;
+  const out = z.slice(0, 2).map((p) => ({ prior: null, post: p.slice() }));
+  function start(i) {
+    const x = [...z[i], z[i][0] - z[i - 1][0], z[i][1] - z[i - 1][1]];
+    if (turn) x.push(0);
+    const P = matrix(d, (i, j) =>
+      i === 4 || j === 4
+        ? i === j
+          ? (3.5 * rad) ** 2
+          : 0
+        : i % 2 === j % 2
+          ? r * (i > 1 && j > 1 ? 2 : 1)
+          : 0,
+    );
+    return { x, P };
+  }
+  let { x, P } = start(1);
+  let skippedLast = false;
+  // Independent random accelerations held for one interval. Extra rate random walk in the EKF.
+  const Q = matrix(d, (i, j) =>
+    i === 4 || j === 4
+      ? i === j
+        ? (1.65 * rad) ** 2
+        : 0
+      : i % 2 === j % 2
+        ? 2.2 ** 2 * (i < 2 ? 0.5 : 1) * (j < 2 ? 0.5 : 1)
+        : 0,
+  );
+  factor(P);
+  for (let k = 2; k < z.length; k++) {
+    const { y, F } = transition(x);
+    const C = push(F, P);
+    P = matrix(d, (i, j) => C[i][j] + Q[i][j]);
+    x = y;
+    factor(P);
+    const { z: prior, H } = observe(y);
+    const S2 = push(H, P);
+    S2[0][0] += r;
+    S2[1][1] += r;
+    const nis = squaredDistance(
+      prior.map((v, j) => z[k][j] - v),
+      S2,
+    );
+    const rejected = gate && nis > limit;
+    // Sequential scalar corrections are equivalent to one 2D update for diagonal R.
+    if (!rejected)
+      for (let q = 0; q < 2; q++) {
+        const S = P[q][q] + r;
+        const K = P.map((row) => dot(row, H[q]) / S);
+        const innovation = z[k][q] - dot(x, H[q]);
+        x = x.map((v, i) => v + K[i] * innovation);
+        const J = matrix(d, (i, j) => Number(i === j) - K[i] * H[q][j]);
+        const cov = push(J, P);
+        P = matrix(d, (i, j) => 0.5 * (cov[i][j] + cov[j][i]) + r * K[i] * K[j]);
+      }
+    // Two consecutive failed checks end the segment. Start a fresh two-fix estimate.
+    // Both failed innovation tests remain in the statistics, including the restart sample.
+    const restart = rejected && skippedLast;
+    if (restart) ({ x, P } = start(k));
+    skippedLast = rejected && !restart;
+    factor(P);
+    if (!x.every(Number.isFinite) || !Number.isFinite(nis))
+      throw Error("Invalid navigation result");
+    if (check) check(x, P, k);
+    out.push({ prior, post: x.slice(0, 2), state: x, cov: P, nis, rejected, restart });
+  }
+  return out;
+}
+// END GENERATED FLIGHT MODEL
+ function run(seed=17,sigma=9,wind=0,mixed=false,gate=false,airSeed=303){
+   const path=fly(wind,mixed,airSeed),z=noisy(path,sigma,seed);
+   const lin=estimate(z,sigma,false,null,gate),ext=estimate(z,sigma,true,null,gate);
    const samples=z.map((gps,k)=>{
      const ref=path[k*Hz].slice(0,2);
      const dist=p=>p&&Math.hypot(p[0]-ref[0],p[1]-ref[1]);
      const pair=mode=>[lin[k][mode],ext[k][mode],gps];
      const prior=pair('prior'),post=pair('post');
-     return {ref,prior,post,ep:prior.map(dist),ec:post.map(dist)};
+     const diagnostics=k<2?null:[lin[k],ext[k]].map(est=>{
+       const [e,n,,,,ve,vn,omega]=path[k*Hz];
+       const truth=[e,n,ve,vn,omega];
+       const nees=squaredDistance(est.state.map((v,i)=>v-truth[i]),est.cov);
+       const posNees=squaredDistance(est.post.map((v,i)=>v-ref[i]),est.cov.slice(0,2).map(row=>row.slice(0,2)));
+       return {nis:est.nis,nees,posNees,rejected:est.rejected,restart:est.restart};
+     });
+     return {ref,prior,post,ep:prior.map(dist),ec:post.map(dist),diagnostics};
    });
-   return {seed,sigma,wind,path,samples};
+   return {seed,sigma,wind,mixed,gate,airSeed,path,samples};
  }
  const chapter=t=>boundaries.slice(1,-1).filter(b=>t>=b).length;
  function rmse(data,stage,ch=-1){
    const points=data.samples.filter((v,k)=>k>=2&&(ch===-1||chapter(k)===ch));
    return [0,1,2].map(m=>Math.sqrt(points.reduce((sum,row)=>sum+row[stage][m]**2,0)/points.length));
  }
- return {run,bank,fly,noisy,estimate,transition,rmse,rad,Hz,V,END,boundaries,chapter};
+ function breakdown(data){
+   if(!data.mixed)throw Error('Select the mixed flight');
+   return ['Uniform','Roll','CT','Singer','Transient'].map(name=>{
+     const rows=data.samples.filter((r,i)=>i>=2&&regime(i)===name);
+     const avg=f=>rows.reduce((v,r)=>v+f(r),0)/rows.length;
+     const stats=[0,1].map(m=>({
+       rmse:Math.sqrt(avg(r=>r.ec[m]**2)),
+       nees:avg(r=>r.diagnostics[m].nees),
+       posNees:avg(r=>r.diagnostics[m].posNees),
+       nis:avg(r=>r.diagnostics[m].nis),
+       skips:rows.filter(r=>r.diagnostics[m].rejected).length,
+       resets:rows.filter(r=>r.diagnostics[m].restart).length
+     }));
+     return {name,n:rows.length,gps:Math.sqrt(avg(r=>r.ec[2]**2)),stats};
+   });
+ }
+ return {run,bank,fly,noisy,estimate,transition,rmse,rad,Hz,V,END,boundaries,chapter,breakdown,regime,observe,factor,limit};
 })();
 
 </script>
@@ -312,7 +508,7 @@ function makeWorld(){
    const coast=noise(i/40,j/40)*165+noise(i/12,j/12)*75+noise(i/4,j/4)*34+noise(i,j)*13;
    let h=base+coast;
    if(h>0)h*=.66+noise(i/95,j/95)*.89+noise(i/19,j/19)*.36;
-   alt[i+j*N]=h;
+   alt[i+j*N]=h>250?250+125*Math.tanh((h-250)/125):h;
  }
  const clip=x=>Math.min(1,Math.max(0,x));
  for(let k=0;k<N*N;k++){
@@ -498,12 +694,13 @@ const tr=(a,b)=>it?a:b;
 const colours=['#ffc05d','#52e0ca','#dfadff'];
 const clock=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
 const fmt=(x,n=1)=>it?x.toFixed(n).replace('.',','):x.toFixed(n);
-const labels=()=>tr(['Rettifilo','A sinistra','Uscita','A destra','Curva a S','Rientro'],['Straight','Left turn','Roll out','Right turn','S-turn','Return']);
+const labels=()=>data.mixed?tr(['Uniforme','Virata CT','Uscita','Singer','Transitori','Rientro'],['Straight','CT','Roll out','Singer','Transients','Return']):tr(['Rettifilo','A sinistra','Uscita','A destra','Curva a S','Rientro'],['Straight','Left turn','Roll out','Right turn','S-turn','Return']);
 const btn=id=>[...$(id).querySelectorAll('button')];
 function choose(id,n){btn(id).forEach((el,i)=>el.setAttribute('aria-pressed',String(i===n)))}
 function hint(id,title){$(id).title=title;$(id).setAttribute('aria-label',title)}
 const world=makeWorld(),plane=buildAircraft();
-let data=Flight.run(),view=options.get('view')==='zoom'?2:options.get('view')==='route'?1:0,after=options.get('stage')!=='prior',whole=false;
+const mixedStart=options.get('scenario')==='regimes';
+let data=Flight.run(17,9,0,mixedStart,mixedStart&&options.get('gate')!=='0'),view=options.get('view')==='zoom'?2:options.get('view')==='route'?1:0,after=options.get('stage')!=='prior',whole=false;
 let t=options.has('t')&&Number.isFinite(+options.get('t'))?Math.min(120,Math.max(0,Math.round(+options.get('t')))):29;
 let playing=false,stamp=0,raf=null,prevFix=-1,previousPart=-1;
 const idx=()=>Math.floor(t+1e-8),part=()=>Flight.chapter(idx());
@@ -534,7 +731,7 @@ function initialize(){
  $('chapters').innerHTML=labels().map((name,i)=>'<button>'+icon(shapes[i])+'<span>'+name+'</span></button>').join('');
  btn('chapters').forEach((el,i)=>el.onclick=()=>seek([8,29,45,63,89,113][i]));
  const sections=tr([
- ['1 · L’aereo vola','La simulazione conosce la posizione vera. Un aereo leggero vola a quota costante di 480 m e a 42 m/s rispetto all’aria. Quando si inclina, una parte della portanza lo fa curvare. A parità di velocità, una maggiore inclinazione produce una curva più stretta. Puoi aggiungere un vento costante verso est.'],
+ ['1 · L’aereo vola','L’aereo parte a 42 m/s rispetto all’aria e mantiene una quota di 480 m. Nel secondo volo la velocità varia nella fase Singer. Quando si inclina, una parte della portanza lo fa curvare. A parità di velocità, una maggiore inclinazione produce una curva più stretta. Puoi aggiungere un vento costante verso est.'],
  ['2 · Il GPS misura','Ogni secondo il simulatore aggiunge alla posizione un errore casuale indipendente sugli assi est e nord. Il numero σ è la deviazione standard per asse, non un limite massimo. Nessun filtro riceve la posizione vera, il programma delle virate, la prua o il vento. Le prime due letture servono a inizializzare entrambi.'],
  ['3 · I filtri prevedono','<strong>KF</strong> stima posizione e velocità sul piano. Per il secondo successivo prolunga la velocità stimata in linea retta. <strong>EKF</strong> stima in più quanto rapidamente ruota la velocità al suolo. Prosegue lungo un arco se rileva una rotazione. La previsione è non lineare e l’EKF ricalcola la sua approssimazione locale per propagare l’incertezza.'],
  ['4 · Il GPS corregge','Apri <strong>Zoom</strong> per osservare la traccia recente. Confronta <strong>Prima del GPS</strong> e <strong>Dopo il GPS</strong> allo stesso secondo. Il punto bianco al centro è la posizione vera. La croce è la misura, visibile per confronto anche prima che venga usata. Ciascun filtro pesa la previsione e la nuova misura secondo le rispettive incertezze. La correzione può anche peggiorare una singola stima.'],
@@ -542,7 +739,7 @@ function initialize(){
  ['6 · Dove si colloca in AEGIS-LINK','Questa pagina è un esperimento di navigazione 2D eseguito nel browser, con animazione 3D. Il simulatore originale usa un KF lineare a nove stati e misure di posizione e velocità. Glide Lab stima la curva di discesa di un aliante. I tre esperimenti hanno dati e risultati distinti.'],
  ['Comandi','Premi spazio per avviare o fermare. Con le frecce ← e → vai alla misura precedente o successiva. Puoi anche selezionare una fase o un istante sul grafico.']
  ],[
- ['1 · The aircraft flies','A simulated light aircraft flies at a constant altitude of 480 m and airspeed of 42 m/s. Banking tilts the lift vector, causing a turn. At fixed airspeed, steeper bank means a tighter turn. You can add a steady easterly drift.'],
+ ['1 · The aircraft flies','A simulated light aircraft flies at an altitude of 480 m and starts at an airspeed of 42 m/s. Its airspeed changes during the second flight’s Singer phase. Banking tilts the lift vector, causing a turn. At fixed airspeed, steeper bank means a tighter turn. You can add a steady easterly drift.'],
  ['2 · GPS measures','Once per second the simulator adds independent random errors to east and north. The noise setting is a standard deviation per axis. The filters never see the truth, bank schedule, heading or wind. Both initialize from the first two fixes.'],
  ['3 · The filters predict','The <strong>KF</strong> estimates horizontal position and velocity. It projects that velocity forward along a straight line. The <strong>EKF</strong> also estimates how quickly ground velocity turns. It predicts an arc when it detects rotation. Its prediction is nonlinear and it recomputes a local linear approximation to propagate uncertainty.'],
  ['4 · GPS corrects','Choose <strong>Zoom</strong> to see the recent tracks. Compare <strong>Before GPS</strong> with <strong>After GPS</strong> at the same second. The white dot at the center is truth. The cross shows the fix for comparison even before it is used. Each filter weighs its prediction and the incoming fix by their uncertainties. An individual correction can also increase the error.'],
@@ -569,6 +766,12 @@ function lesson(){
  ['A change of direction','First left, then right. The EKF must also revise its estimate of rotation. Watch the transition at second 92.'],
  ['Back to level flight','The wings level out. Check whether the error falls immediately or if it takes a few readings to recover from the last turn.']
  ]);
+ if(data.mixed){
+   stories[3]=tr(['Un’accelerazione con memoria','Il modello di Singer genera accelerazioni correlate nel tempo. L’aereo cambia sia direzione sia velocità. Nessuno dei filtri conosce queste variazioni.'],
+    ['Acceleration with memory','The Singer model produces time-correlated accelerations. Speed and heading both change. The filters are unaware of those changes.']);
+   stories[4]=tr(['Una sequenza di impulsi','L’accelerazione laterale oscilla fino a 6,5 m/s². È il tratto in cui l’ipotesi di una rotazione costante viene messa alla prova.'],
+    ['Stronger changes','Lateral acceleration oscillates with a peak of 6.5 m/s². This challenges the assumption of a steady rotation.']);
+ }
  const ch=part(),[title,msg]=stories[ch];
  set('storyTag',tr('Cosa sta succedendo','What is happening'));set('storyTitle',title);set('story',msg);
  const stops=[...new Set([[8,16],[18,29],[41,45],[63,66],[89,92,96],[106,114]][ch].concat(ch===3?[]:[63]))];
@@ -687,6 +890,7 @@ function drawScene(){
  }else if(view===1)drawMap(loc,false);else detail(loc);
  const tilt=Math.round(loc[3]/Flight.rad);
  const heading=Math.round((loc[2]/Flight.rad+720)%360)%360;
+ set('vel',Math.round(loc[4]*3.6)+' km/h');
  set('bank',Math.abs(tilt)+'°'+(tilt>0?tr(' DX',' R'):tilt<0?tr(' SX',' L'):''));
  set('hdg',('00'+heading).slice(-3)+'°');
 }
@@ -724,7 +928,9 @@ function lens(){
    'With this GPS fix the KF error '+action(0)+'. The EKF error '+action(1)+'.'):
  tr('Le previsioni usano solo le misure precedenti. La croce mostra il nuovo punto GPS prima della correzione.',
    'Predictions use only earlier fixes. The cross shows the incoming fix before correction.');
- set('focusExplain',comment);
+ const blocked=sample.diagnostics?.map((q,i)=>q.rejected&&!q.restart?['KF','EKF'][i]:'').filter(Boolean).join(' + ');
+ const reset=sample.diagnostics?.map((q,i)=>q.restart?['KF','EKF'][i]:'').filter(Boolean).join(' + ');
+ set('focusExplain',after&&reset?reset+tr(' · Nuova stima dalle ultime due letture dopo due scarti consecutivi.',' · Restarted from the last two fixes after two successive rejections.'):after&&blocked?blocked+tr(' · Misura esclusa dal controllo NIS. La stima resta sulla previsione.',' · GPS fix rejected by the NIS gate. Prediction retained.'):comment);
  $('lens').setAttribute('aria-label',comment);
 }
 function chart(){
@@ -759,6 +965,10 @@ function show(){
  if(idx()===prevFix)return;
  prevFix=idx();
  $('clock').innerHTML=clock(idx())+'<span> / 02:00</span>';
+ if(data.mixed){
+   const names=['Uniform','Roll','CT','Singer','Transient'];
+   [...$('regimeBody').children].forEach((row,i)=>row.classList.toggle('focused',idx()>=2&&names[i]===Flight.regime(idx())));
+ }
  set('stamp',clock(idx())+' · 1 Hz');$('scrub').value=idx();
  $('prev').disabled=idx()===0;$('next').disabled=idx()===120;
  if(part()!==previousPart){
@@ -767,7 +977,42 @@ function show(){
  $('scene').setAttribute('aria-label',(view?tr('Vista dall’alto','Overhead view'):tr('Volo 3D','3D flight'))+' · '+labels()[part()]+' · '+$('bank').textContent);
  lens();chart();
 }
+function regimePanel(){
+ const panel=$('diagnostics');panel.hidden=!data.mixed;
+ $('gateControl').hidden=!data.mixed;
+ $('scenario').selectedIndex=Number(data.mixed);
+ $('gate').checked=data.gate;
+ set('simple',tr('Volo 1 · Virate','Flight 1 · Turns'));
+ set('mixed',tr('Volo 2 · Regimi','Flight 2 · Regimes'));
+ hint('scenario',tr('Profilo del volo','Flight profile'));
+ set('gateText',tr('Scarta misure anomale','Reject outlier fixes'));
+ if(!data.mixed)return;
+ set('diagTitle',tr('Il confronto per regime','Breakdown by regime'));
+ set('diagLead',tr('Risultati dopo il GPS su tutto il volo, esclusi i primi due punti. Il movimento simulato è noto solo al calcolo degli errori. Tocca il nome di una fase per rivederla.',
+ 'Results after GPS across the full flight, excluding the first two fixes. The true motion is available only for scoring. Select a regime name to replay it.'));
+ const groups=Flight.breakdown(data);
+ const titles=tr(['Uniforme','Rollio','Virata CT','Singer','Transitori'],['Straight','Roll','Steady CT','Singer','Transients']);
+ const strip=tr('Scarti','Rejected'), reg=tr('Regime','Regime');
+ const names=['RMSE (m)','NEES','NEES xy','NIS',strip,tr('Riavvii','Restarts')];
+ $('regimeHead').innerHTML='<tr><th rowspan="2">'+reg+'</th><th rowspan="2">N</th><th rowspan="2">GPS (m)</th><th colspan="6" class="amber">KF</th><th colspan="6" class="mint">EKF</th></tr><tr>'+[...names,...names].map(s=>'<th>'+s+'</th>').join('')+'</tr>';
+ $('regimeBody').innerHTML=groups.map((g,i)=>'<tr><th><button>'+titles[i]+' ›</button></th><td>'+g.n+'</td><td>'+fmt(g.gps,2)+'</td>'+
+  g.stats.map((d,m)=>'<td class="'+(m?'mint':'amber')+'">'+fmt(d.rmse,2)+'</td><td>'+fmt(d.nees,2)+'</td><td>'+fmt(d.posNees,2)+'</td><td>'+fmt(d.nis,2)+'</td><td>'+d.skips+'</td><td>'+d.resets+'</td>').join('')+'</tr>').join('');
+ $('compact').innerHTML=groups.map((g,i)=>'<div><button>'+titles[i]+' ›</button><span>N = '+g.n+' · GPS '+fmt(g.gps,2)+' m</span></div><table><thead><tr><th></th><th class="amber">KF</th><th class="mint">EKF</th></tr></thead><tbody>'+['rmse','nees','posNees','nis','skips','resets'].map((key,j)=>'<tr><th>'+names[j]+'</th>'+g.stats.map(v=>'<td>'+fmt(v[key],j<4?2:0)+'</td>').join('')+'</tr>').join('')+'</tbody></table>').join('');
+ btn('compact').forEach((el,i)=>el.onclick=()=>btn('regimeBody')[i].click());
+ btn('regimeBody').forEach((el,i)=>el.onclick=()=>{
+  seek([8,18,29,66,82][i]);$('scene').scrollIntoView({block:'center'});
+ });
+ set('diagText',tr('RMSE misura la distanza tipica in metri. NEES confronta l’errore dello stato con la sua incertezza, con riferimenti 4 per KF e 5 per EKF. NEES xy usa solo la posizione e ha riferimento 2. NIS valuta la sorpresa di ogni misura prima del controllo, anche se scartata. Il suo riferimento è 2. Sono riferimenti teorici, non soglie per giudicare un singolo volo.',
+ 'RMSE summarizes distance in metres. NEES compares state error with estimated uncertainty, with nominal means of 4 for KF and 5 for EKF. NEES xy uses only position, with a nominal mean of 2. NIS measures how surprising each observation is before gating, including rejected fixes. Its reference mean is 2. These are theoretical guides for a single flight.'));
+ const resets=groups.reduce((s,g)=>s+g.stats[0].resets+g.stats[1].resets,0);
+ const skipped=groups.reduce((s,g)=>s+g.stats[0].skips+g.stats[1].skips,0);
+ set('gateInfo',data.gate?tr('Controllo attivo. Un filtro salta la correzione se il NIS supera '+fmt(Flight.limit,3)+'. Dopo due scarti consecutivi, il filtro riparte dalle ultime due letture. Su 238 controlli, '+skipped+' scarti e '+resets+' riavvii.',
+ 'Gate enabled. An update is skipped when NIS exceeds '+fmt(Flight.limit,3)+'. Two consecutive rejections start a new estimate from the last two fixes. The 238 tests include '+skipped+' rejections and '+resets+' restarts.') :
+ tr('Controllo disattivato. Tutte le letture disponibili sono utilizzate.','Gate disabled. All available readings are used.'));
+}
+
 function refresh(){
+ regimePanel();
  document.querySelector('.scene').classList.toggle('map',view!==0);choose('views',view);choose('timing',after?1:0);$('mapBtn').hidden=!!view;
  set('seedLabel',tr('Serie ','Series ')+data.seed+' · '+tr('120 secondi di volo simulato. Le nuove misure cambiano il rumore GPS. Il vento sposta la rotta al suolo.',
  '120 seconds of simulated flight. New readings change the GPS noise. Wind changes the ground track.'));
@@ -796,7 +1041,10 @@ function toggle(){
  playing=true;setPlay();stamp=performance.now();raf=requestAnimationFrame(frame);
 }
 function changeSim(seed){
- seek(idx());data=Flight.run(seed,parseFloat($('noise').value),Number($('wind').value));refresh();
+ seek(idx());
+ const isMixed=$('scenario').value==='mixed';
+ data=Flight.run(seed,parseFloat($('noise').value),Number($('wind').value),isMixed,isMixed&&$('gate').checked);
+ initialize();
 }
 $('lang').onclick=()=>{seek(idx());it=!it;initialize()};
 $('how').onclick=()=>{seek(idx());$('guide').showModal()};
@@ -811,10 +1059,16 @@ $('chart').onclick=ev=>{
  const r=$('chart').getBoundingClientRect();
  seek(Math.round((ev.clientX-r.left-30)/(r.width-42)*120));
 };
+$('scenario').onchange=()=>{
+ const mixed=$('scenario').value==='mixed';
+ $('gate').checked=mixed;t=mixed?63:29;
+ changeSim(data.seed);
+};
+$('gate').onchange=()=>changeSim(data.seed);
 $('noise').onchange=$('wind').onchange=()=>changeSim(data.seed);
 $('redraw').onclick=()=>changeSim(data.seed+1);
 $('default').onclick=()=>{
- $('noise').selectedIndex=1;$('wind').selectedIndex=0;$('speed').value='2';t=29;view=0;whole=false;after=true;changeSim(17);
+ $('scenario').selectedIndex=0;$('gate').checked=false;$('noise').selectedIndex=1;$('wind').selectedIndex=0;$('speed').value='2';t=29;view=0;whole=false;after=true;changeSim(17);
 };
 btn('timing').forEach((b,i)=>b.onclick=()=>{stop();t=idx();after=!!i;refresh()});
 btn('views').forEach((b,i)=>b.onclick=()=>{view=i;refresh()});

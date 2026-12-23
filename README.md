@@ -37,6 +37,8 @@ Follow a light aircraft through six phases including a gentle turn, a tighter tu
 - **Scoring.** The point errors are Euclidean distances in metres. RMSE includes fixes 2 through 120, or the selected subset. With series 17, 9 m noise per axis and no wind, post-update RMSE is 13.64 m for KF, 9.77 m for EKF and 12.94 m for GPS. In this example the KF can perform worse than the raw fixes during turns. These are results from one synthetic flight, separate from the original nine-state tracker and the sailplane study.
 - **Verification.** Run `python tools/check_turns.py` with NumPy, Playwright and Chromium. The [checks](tools/check_turns.py) verify causality, wind drift and the analytic Jacobian. They independently recalculate both estimates using numerical derivatives and a joint measurement update.
 
+**Flight 2** adds correlated acceleration, stronger transient turns, optional innovation gating and a per-regime table. The [technical note](docs/turns/STUDY.md) gives the assumptions, tested commands, 64-flight results and limitations. [Open the regime comparison](https://pier-car.github.io/aegis-link/turns/?scenario=regimes&lang=en&t=66).
+
 ## Separate experiment · Glide Lab
 
 [**Explore the sailplane data**](https://pier-car.github.io/aegis-link/glide/) · [Equations, code and validation](glide/README.md)
